@@ -467,7 +467,15 @@ const HomePage = () => {
                                     </div>
                                     <div>
                                         <p className="text-[10px] text-slate-400 font-black uppercase tracking-[0.2em] mb-1">Donated On</p>
-                                        <p className="text-lg font-bold text-slate-800 tracking-tight">{new Date(selectedProduct.created_at).toLocaleDateString()}</p>
+                                        <p className="text-lg font-bold text-slate-800 tracking-tight">
+                                            {selectedProduct.created_at 
+                                                ? new Date(selectedProduct.created_at).toLocaleDateString("en-US", {
+                                                    year: "numeric",
+                                                    month: "long",
+                                                    day: "numeric"
+                                                })
+                                                : "Date not available"}
+                                        </p>
                                     </div>
                                 </div>
                             </div>
