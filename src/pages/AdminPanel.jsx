@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
 import "../styles/AdminPanel.css";
 import { notifyUser } from "../utils/notifications";
-import { X, RefreshCw, CheckCheck, AlertCircle, ArrowUpDown, Bell, Users, DollarSign, Gift, Package, ShoppingBag, BarChart2, ShieldCheck, LogOut, HandHeart, Home, FileText, Gavel, LayoutDashboard, User, Settings, Mail, Calendar } from "lucide-react";
+import { X, Menu, RefreshCw, CheckCheck, AlertCircle, ArrowUpDown, Bell, Users, DollarSign, Gift, Package, ShoppingBag, BarChart2, ShieldCheck, LogOut, HandHeart, Home, FileText, Gavel, LayoutDashboard, User, Settings, Mail, Calendar } from "lucide-react";
 import CustomDropdown from "../components/CustomDropdown";
 import Summary from "../components/Summary";
 
