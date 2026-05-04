@@ -533,7 +533,7 @@ function Dashboard() {
               <span>Making a difference together</span>
             </div>
 
-            <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold font-outfit tracking-tight text-white mb-6 drop-shadow-sm">
+            <h1 className="text-3xl md:text-5xl lg:text-6xl font-bold font-outfit tracking-tight text-white mb-6 drop-shadow-sm">
               Share4Good
             </h1>
 

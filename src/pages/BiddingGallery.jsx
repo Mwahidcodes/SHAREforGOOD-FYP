@@ -57,70 +57,191 @@ const BiddingGallery = () => {
         'Other'
     ];
 
-    useEffect(() => {
-        // Initial load
-        loadBiddingData();
+    const getSignedUrl = useCallback(async (filePath) => {
+        try {
+            if (!filePath) return null;
 
-        // Auto-refresh every 2 minutes to update statuses (upcoming -> active, active -> ended)
-        // Reduced frequency to improve performance
-        const interval = setInterval(() => {
-            loadBiddingData();
-        }, 120000); // 2 minutes instead of 30 seconds
+            // Check cache first
+            if (imageCache.current.has(filePath)) {
+                const cached = imageCache.current.get(filePath);
+                // Check if cache is still valid (signed URLs expire after 1 hour, refresh after 50 minutes)
+                if (Date.now() - cached.timestamp < 50 * 60 * 1000) {
+                    return cached.url;
+                }
+            }
 
-        return () => clearInterval(interval);
+            const { data, error } = await supabase.storage
+                .from('verification-documents')
+                .createSignedUrl(filePath, 3600);
+
+            if (error) throw error;
+
+            // Cache the URL
+            imageCache.current.set(filePath, {
+                url: data.signedUrl,
+                timestamp: Date.now()
+            });
+
+            return data.signedUrl;
+        } catch (error) {
+            console.error('Error getting signed URL:', error);
+            return null;
+        }
     }, []);
 
-    // Filter and sort auctions
+    // Load current user
     useEffect(() => {
-        let filtered = [...auctions];
+        const user = localStorage.getItem('currentUser');
+        setCurrentUser(user ? JSON.parse(user) : null);
+    }, []);
 
-        // Filter by status
-        if (statusFilter !== 'all') {
-            filtered = filtered.filter(auction => auction.status === statusFilter);
+    // Load user's bids
+    const loadMyBids = useCallback(async () => {
+        if (!currentUser) {
+            setMyBids({ active: [], history: [] });
+            return;
         }
 
-        // Filter by category
-        if (selectedCategory !== 'all') {
-            filtered = filtered.filter(auction =>
-                auction.product_category?.toLowerCase() === selectedCategory.toLowerCase()
-            );
+        try {
+            // Get all bids by current user - fetch bids separately because no DB relationship exists
+            const [bidsByEmail, bidsById] = await Promise.all([
+                supabase
+                    .from('bids')
+                    .select('*')
+                    .ilike('user_email', currentUser.email),
+                supabase
+                    .from('bids')
+                    .select('*')
+                    .eq('user_id', currentUser.id)
+            ]);
+
+            // Merge and remove duplicates
+            const combinedBids = [...(bidsByEmail.data || []), ...(bidsById.data || [])];
+            const uniqueBidsMap = {};
+            combinedBids.forEach(bid => {
+                if (!uniqueBidsMap[bid.id]) {
+                    uniqueBidsMap[bid.id] = bid;
+                }
+            });
+            
+            const rawUserBids = Object.values(uniqueBidsMap);
+
+            if (rawUserBids.length === 0) {
+                setMyBids({ active: [], history: [] });
+                return;
+            }
+
+            // Now fetch products separately since there is no join relationship
+            const productIds = [...new Set(rawUserBids.map(b => b.bidding_product_id))];
+            const { data: productsData, error: productsError } = await supabase
+                .from('bidding_products')
+                .select('*')
+                .in('id', productIds);
+
+            if (productsError) throw productsError;
+
+            const productsMap = {};
+            (productsData || []).forEach(p => {
+                productsMap[p.id] = p;
+            });
+
+            const now = new Date();
+            const activeBids = [];
+            const historyBids = [];
+            const processedProductIds = new Set();
+            const imagePromises = [];
+
+            // Group by product and process only the highest bid per product
+            rawUserBids.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).forEach(bid => {
+                const product = productsMap[bid.bidding_product_id];
+                if (!product || processedProductIds.has(product.id)) return;
+                processedProductIds.add(product.id);
+
+                const startDate = new Date(product.bid_start_date);
+                const endDate = new Date(product.bid_end_date);
+                const isActive = now >= startDate && now <= endDate;
+                const isEnded = now > endDate;
+
+                const currentHighestBid = parseFloat(product.current_highest_bid || product.starting_price);
+                const userBidAmount = parseFloat(bid.bid_amount);
+                
+                // Super-robust winning check: convert everything to string to be 100% sure
+                const productBidderId = product.highest_bidder_id?.toString();
+                const currentUserId = currentUser.id?.toString();
+                const productBidderEmail = product.highest_bidder_email?.toLowerCase();
+                const currentUserEmail = currentUser.email?.toLowerCase();
+
+                const isWinning = (productBidderId && currentUserId && productBidderId === currentUserId) || 
+                                 (productBidderEmail && currentUserEmail && productBidderEmail === currentUserEmail);
+                
+                const bidData = {
+                    id: product.id,
+                    name: product.product_name,
+                    myBid: userBidAmount,
+                    currentBid: currentHighestBid,
+                    image: '/assets/images/hero_school_supplies.png',
+                    product: product
+                };
+
+                // Image handling
+                if (product.product_image_url) {
+                    imagePromises.push(
+                        getSignedUrl(product.product_image_url)
+                            .then(url => { bidData.image = url; })
+                            .catch(() => {})
+                    );
+                }
+
+                if (isActive) {
+                    bidData.status = isWinning ? 'Winning' : 'Outbid';
+                    // Ends in calculation
+                    const timeRemaining = endDate - now;
+                    const hours = Math.floor(timeRemaining / (1000 * 60 * 60));
+                    const minutes = Math.floor((timeRemaining % (1000 * 60 * 60)) / (1000 * 60));
+                    bidData.endsIn = `${hours}h ${minutes}m`;
+                    activeBids.push(bidData);
+                } else if (isEnded) {
+                    const won = product.winner_id === currentUser.id || isWinning;
+                    bidData.status = won ? 'Won' : 'Lost';
+                    bidData.finalPrice = currentHighestBid;
+                    bidData.date = new Date(product.bid_end_date).toLocaleDateString();
+                    historyBids.push(bidData);
+                }
+            });
+
+            setMyBids({ active: activeBids, history: historyBids });
+            
+            // Background image update
+            Promise.all(imagePromises).then(() => {
+                setMyBids(prev => ({
+                    active: prev.active.map(b => ({ ...b })),
+                    history: prev.history.map(b => ({ ...b }))
+                }));
+            });
+
+        } catch (error) {
+            console.error('Error loading my bids:', error);
+            setMyBids({ active: [], history: [] });
         }
-
-        // Filter by search query
-        if (searchQuery) {
-            filtered = filtered.filter(auction =>
-                auction.product_name?.toLowerCase().includes(searchQuery.toLowerCase())
-            );
+    }, [currentUser, getSignedUrl]);
+    
+    // Load user's bids when user changes
+    useEffect(() => {
+        if (currentUser) {
+            loadMyBids();
         }
+    }, [currentUser, loadMyBids]);
 
-        // Sort products
-        if (sortBy === 'oldest') {
-            filtered.sort((a, b) => new Date(a.created_at || a.bid_start_date) - new Date(b.created_at || b.bid_start_date));
-        } else if (sortBy === 'ending-soon') {
-            filtered.sort((a, b) => new Date(a.bid_end_date) - new Date(b.bid_end_date));
-        } else if (sortBy === 'price-low') {
-            filtered.sort((a, b) => (a.current_highest_bid || a.starting_price) - (b.current_highest_bid || b.starting_price));
-        } else if (sortBy === 'price-high') {
-            filtered.sort((a, b) => (b.current_highest_bid || b.starting_price) - (a.current_highest_bid || a.starting_price));
-        } else {
-            // Default: newest first
-            filtered.sort((a, b) => new Date(b.created_at || b.bid_start_date) - new Date(a.created_at || a.bid_start_date));
+    const formatCurrency = useCallback((amount) => {
+        if (amount >= 1000000) {
+            return 'Rs. ' + (amount / 1000000).toFixed(1) + 'M';
+        } else if (amount >= 1000) {
+            return 'Rs. ' + (amount / 1000).toFixed(1) + 'K';
         }
+        return 'Rs. ' + amount.toLocaleString();
+    }, []);
 
-        setFilteredAuctions(filtered);
-    }, [auctions, statusFilter, selectedCategory, sortBy, searchQuery]);
-
-    // Calculate category counts
-    const categoryCounts = auctions.reduce((acc, auction) => {
-        const cat = auction.product_category;
-        if (cat) {
-            acc[cat] = (acc[cat] || 0) + 1;
-        }
-        return acc;
-    }, {});
-    const totalCount = auctions.length;
-
-    const loadBiddingData = async () => {
+    const loadBiddingData = useCallback(async () => {
         try {
             setLoading(true);
 
@@ -305,209 +426,102 @@ const BiddingGallery = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [formatCurrency]);
 
-    const getSignedUrl = async (filePath) => {
-        try {
-            if (!filePath) return null;
-
-            // Check cache first
-            if (imageCache.current.has(filePath)) {
-                const cached = imageCache.current.get(filePath);
-                // Check if cache is still valid (signed URLs expire after 1 hour, refresh after 50 minutes)
-                if (Date.now() - cached.timestamp < 50 * 60 * 1000) {
-                    return cached.url;
-                }
-            }
-
-            const { data, error } = await supabase.storage
-                .from('verification-documents')
-                .createSignedUrl(filePath, 3600);
-
-            if (error) throw error;
-
-            // Cache the URL
-            imageCache.current.set(filePath, {
-                url: data.signedUrl,
-                timestamp: Date.now()
-            });
-
-            return data.signedUrl;
-        } catch (error) {
-            console.error('Error getting signed URL:', error);
-            return null;
-        }
-    };
-
-    const formatCurrency = (amount) => {
-        if (amount >= 1000000) {
-            return 'Rs. ' + (amount / 1000000).toFixed(1) + 'M';
-        } else if (amount >= 1000) {
-            return 'Rs. ' + (amount / 1000).toFixed(1) + 'K';
-        }
-        return 'Rs. ' + amount.toLocaleString();
-    };
-
-    // Load current user
     useEffect(() => {
-        const user = localStorage.getItem('currentUser');
-        setCurrentUser(user ? JSON.parse(user) : null);
-    }, []);
+        // Initial load
+        loadBiddingData();
 
-    // Load user's bids
-    const loadMyBids = useCallback(async () => {
-        if (!currentUser) {
-            setMyBids({ active: [], history: [] });
-            return;
-        }
-
-        try {
-            // Get all bids by current user
-            const { data: userBids, error: bidsError } = await supabase
-                .from('bids')
-                .select('*, bidding_products(*)')
-                .eq('user_id', currentUser.id)
-                .order('created_at', { ascending: false });
-
-            if (bidsError) throw bidsError;
-
-            if (!userBids || userBids.length === 0) {
-                setMyBids({ active: [], history: [] });
-                return;
-            }
-
-            // Get all bidding products to check status
-            const productIds = [...new Set(userBids.map(b => b.bidding_product_id))];
-            const { data: products, error: productsError } = await supabase
-                .from('bidding_products')
-                .select('*')
-                .in('id', productIds);
-
-            if (productsError) throw productsError;
-
-            const productsMap = {};
-            (products || []).forEach(p => {
-                productsMap[p.id] = p;
-            });
-
-            const now = new Date();
-            const activeBids = [];
-            const historyBids = [];
-
-            // Group bids by product and get highest bid per product
-            const bidsByProduct = {};
-            userBids.forEach(bid => {
-                const productId = bid.bidding_product_id;
-                if (!bidsByProduct[productId]) {
-                    bidsByProduct[productId] = [];
-                }
-                bidsByProduct[productId].push(bid);
-            });
-
-            // Process each product
-            const imagePromises = [];
-
-            Object.keys(bidsByProduct).forEach(productId => {
-                const product = productsMap[productId];
-                if (!product) return;
-
-                const userBidsForProduct = bidsByProduct[productId];
-                const highestUserBid = userBidsForProduct.reduce((max, bid) =>
-                    parseFloat(bid.bid_amount) > parseFloat(max.bid_amount) ? bid : max
-                );
-
-                const startDate = new Date(product.bid_start_date);
-                const endDate = new Date(product.bid_end_date);
-                const isActive = now >= startDate && now <= endDate;
-                const isEnded = now > endDate;
-
-                const currentHighestBid = parseFloat(product.current_highest_bid || product.starting_price);
-                const userBidAmount = parseFloat(highestUserBid.bid_amount);
-                const isWinning = product.highest_bidder_id === currentUser.id;
-                const isOutbid = !isWinning && currentHighestBid > userBidAmount;
-
-                // Calculate time remaining
-                let endsIn = '';
-                if (isActive) {
-                    const timeRemaining = endDate - now;
-                    const days = Math.floor(timeRemaining / (1000 * 60 * 60 * 24));
-                    const hours = Math.floor((timeRemaining % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                    const minutes = Math.floor((timeRemaining % (1000 * 60 * 60)) / (1000 * 60));
-
-                    if (days > 0) {
-                        endsIn = `${days}d ${hours}h`;
-                    } else if (hours > 0) {
-                        endsIn = `${hours}h ${minutes}m`;
-                    } else {
-                        endsIn = `${minutes}m`;
+        // Setup Realtime Subscription for bidding_products and bids
+        const subscription = supabase
+            .channel('bidding_updates')
+            .on('postgres_changes', { 
+                event: 'UPDATE', 
+                schema: 'public', 
+                table: 'bidding_products' 
+            }, (payload) => {
+                const updatedProduct = { ...payload.new };
+                setAuctions(prev => prev.map(p => p.id === updatedProduct.id ? { ...p, ...updatedProduct } : p));
+                setSelectedAuction(prev => (prev && prev.id === updatedProduct.id) ? { ...prev, ...updatedProduct } : prev);
+                if (currentUser) setTimeout(() => loadMyBids(), 500);
+            })
+            .on('postgres_changes', {
+                event: 'INSERT',
+                schema: 'public',
+                table: 'bids'
+            }, (payload) => {
+                // Always refresh bidding data for everyone to show latest bid on cards
+                setTimeout(() => {
+                    loadBiddingData();
+                    // Only refresh personal bid summary if user is logged in
+                    if (currentUser) {
+                        loadMyBids();
                     }
-                }
+                }, 800);
+            })
+            .subscribe();
 
-                const bidData = {
-                    id: product.id,
-                    name: product.product_name,
-                    myBid: userBidAmount,
-                    currentBid: currentHighestBid,
-                    image: '/assets/images/hero_school_supplies.png',
-                    product: product
-                };
+        // Auto-refresh every 2 minutes as fallback and for time-based status changes
+        const interval = setInterval(() => {
+            loadBiddingData();
+        }, 120000);
 
-                // Load image asynchronously
-                if (product.product_image_url) {
-                    imagePromises.push(
-                        getSignedUrl(product.product_image_url)
-                            .then(url => {
-                                bidData.image = url;
-                            })
-                            .catch(() => {
-                                bidData.image = '/assets/images/hero_school_supplies.png';
-                            })
-                    );
-                } else {
-                    bidData.image = '/assets/images/hero_school_supplies.png';
-                }
+        return () => {
+            clearInterval(interval);
+            supabase.removeChannel(subscription);
+        };
+    }, [currentUser, loadMyBids]);
 
-                if (isActive) {
-                    bidData.status = isWinning ? 'Winning' : 'Outbid';
-                    bidData.endsIn = endsIn;
-                    activeBids.push(bidData);
-                } else if (isEnded) {
-                    const won = product.winner_id === currentUser.id;
-                    bidData.status = won ? 'Won' : 'Lost';
-                    bidData.finalPrice = currentHighestBid;
-                    bidData.date = new Date(product.bid_end_date).toLocaleDateString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                        year: 'numeric'
-                    });
-                    historyBids.push(bidData);
-                }
-            });
+    // Filter and sort auctions
+    useEffect(() => {
+        let filtered = [...auctions];
 
-            // Set bids first, then update images as they load
-            setMyBids({
-                active: activeBids,
-                history: historyBids
-            });
-
-            // Update images after they load
-            Promise.all(imagePromises).then(() => {
-                setMyBids(prev => ({
-                    active: prev.active.map(b => {
-                        const updated = activeBids.find(ab => ab.id === b.id);
-                        return updated ? { ...b, image: updated.image } : b;
-                    }),
-                    history: prev.history.map(b => {
-                        const updated = historyBids.find(hb => hb.id === b.id);
-                        return updated ? { ...b, image: updated.image } : b;
-                    })
-                }));
-            });
-        } catch (error) {
-            console.error('Error loading my bids:', error);
-            setMyBids({ active: [], history: [] });
+        // Filter by status
+        if (statusFilter !== 'all') {
+            filtered = filtered.filter(auction => auction.status === statusFilter);
         }
-    }, [currentUser, getSignedUrl]);
+
+        // Filter by category
+        if (selectedCategory !== 'all') {
+            filtered = filtered.filter(auction =>
+                auction.product_category?.toLowerCase() === selectedCategory.toLowerCase()
+            );
+        }
+
+        // Filter by search query
+        if (searchQuery) {
+            filtered = filtered.filter(auction =>
+                auction.product_name?.toLowerCase().includes(searchQuery.toLowerCase())
+            );
+        }
+
+        // Sort products
+        if (sortBy === 'oldest') {
+            filtered.sort((a, b) => new Date(a.created_at || a.bid_start_date) - new Date(b.created_at || b.bid_start_date));
+        } else if (sortBy === 'ending-soon') {
+            filtered.sort((a, b) => new Date(a.bid_end_date) - new Date(b.bid_end_date));
+        } else if (sortBy === 'price-low') {
+            filtered.sort((a, b) => (a.current_highest_bid || a.starting_price) - (b.current_highest_bid || b.starting_price));
+        } else if (sortBy === 'price-high') {
+            filtered.sort((a, b) => (b.current_highest_bid || b.starting_price) - (a.current_highest_bid || a.starting_price));
+        } else {
+            // Default: newest first
+            filtered.sort((a, b) => new Date(b.created_at || b.bid_start_date) - new Date(a.created_at || a.bid_start_date));
+        }
+
+        setFilteredAuctions(filtered);
+    }, [auctions, statusFilter, selectedCategory, sortBy, searchQuery]);
+
+    // Calculate category counts
+    const categoryCounts = auctions.reduce((acc, auction) => {
+        const cat = auction.product_category;
+        if (cat) {
+            acc[cat] = (acc[cat] || 0) + 1;
+        }
+        return acc;
+    }, {});
+    const totalCount = auctions.length;
+
 
     // Load my bids when user changes or auctions update
     useEffect(() => {
@@ -632,9 +646,23 @@ const BiddingGallery = () => {
                     user_name: currentUser.name,
                     user_email: currentUser.email,
                     bid_amount: bidAmountNum,
+                    created_at: new Date().toISOString(),
                 }]);
 
             if (bidError) throw bidError;
+
+            // CRITICAL: Update bidding_products table with new highest bid info
+            // This triggers the Realtime sync for Admin Panel and other users
+            await supabase
+                .from('bidding_products')
+                .update({
+                    current_highest_bid: bidAmountNum,
+                    highest_bidder_id: currentUser.id,
+                    highest_bidder_name: currentUser.name,
+                    highest_bidder_email: currentUser.email,
+                    updated_at: new Date().toISOString()
+                })
+                .eq('id', selectedAuction.id);
 
             // Get all unique users who have bid on this product (excluding the current bidder)
             const { data: previousBids, error: bidsError } = await supabase
@@ -678,11 +706,14 @@ const BiddingGallery = () => {
                 message: `Successfully placed bid of ${formatCurrency(bidAmountNum)}!`
             });
 
-            // Reload auctions to update bid counts (only if needed)
-            // Don't reload immediately, let the auto-refresh handle it
-            // Or reload after a short delay to avoid blocking UI
+            // Reload auctions and user's bid summary to update counts immediately
+            loadBiddingData();
+            loadMyBids();
+            
+            // Reload again after a short delay to ensure everything is synced
             setTimeout(() => {
                 loadBiddingData();
+                loadMyBids();
             }, 1000);
 
             // Reload bid history if viewing product details or bid modal
@@ -1257,7 +1288,7 @@ const BiddingGallery = () => {
                                                         <span className="text-[10px] font-black uppercase tracking-widest">Highest Bid</span>
                                                     </div>
                                                     <span className="text-xl font-black text-[#124074]">
-                                                        {selectedAuction.status === 'upcoming' ? '-' : formatCurrency(parseFloat(selectedAuction.current_highest_bid || selectedAuction.starting_price))}
+                                                        {!selectedAuction.highest_bidder_id ? '-' : formatCurrency(parseFloat(selectedAuction.current_highest_bid))}
                                                     </span>
                                                 </div>
                                             </div>
@@ -1608,13 +1639,38 @@ const AuctionCard = ({ auction, getSignedUrl, formatCurrency, onPlaceBid, onView
                     </div>
                 </div>
             </div>
-
-            <div className="p-4">
-
-                <h3 className="text-base font-bold text-slate-800 tracking-tight line-clamp-1 mb-1 uppercase">
+            <div className="p-5">
+                <h3 className="text-base font-bold text-slate-800 tracking-tight line-clamp-1 mb-2 uppercase">
                     {auction.product_name || 'Unnamed Product'}
                 </h3>
-                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">click to view and place bid</p>
+                
+                <div className="space-y-2 mt-4 pt-4 border-t border-slate-50">
+                    <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Starting Price</span>
+                        <span className="text-xs font-bold text-slate-600">{formatCurrency(parseFloat(auction.starting_price))}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-[#124074]">
+                            <TrendingUp className="w-3 h-3" />
+                            <span className="text-[10px] font-black uppercase tracking-widest">Current Bid</span>
+                        </div>
+                        <span className="text-lg font-black text-[#124074]">
+                            {!auction.highest_bidder_id 
+                                ? '-' 
+                                : formatCurrency(parseFloat(auction.current_highest_bid))}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="mt-5 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-slate-400">
+                        <Gavel className="w-3.5 h-3.5" />
+                        <span className="text-[10px] font-bold">{bidCount} Bids</span>
+                    </div>
+                    <div className="text-[10px] font-black text-[#124074] uppercase tracking-widest group-hover:translate-x-1 transition-transform flex items-center gap-1">
+                        View Item <ChevronRight className="w-3 h-3" />
+                    </div>
+                </div>
             </div>
         </div>
     );

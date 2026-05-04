@@ -164,8 +164,8 @@ function AdminPanel() {
   const [selectedItem, setSelectedItem] = useState(null);
   const [selectedType, setSelectedType] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
-  const ITEMS_PER_PAGE = 10;
-  
+  const ITEMS_PER_PAGE = 5;
+
   // Verification states
   const [verificationsLoading, setVerificationsLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -224,7 +224,7 @@ function AdminPanel() {
     setLoading(true);
     try {
       let tableName = "";
-      switch(type) {
+      switch (type) {
         case 'verification': tableName = "verification_requests"; break;
         case 'cash_request': tableName = "cash_requests"; break;
         case 'cash_donation': tableName = "cash_donations"; break;
@@ -235,18 +235,45 @@ function AdminPanel() {
       }
 
       if (tableName) {
-        const { data, error } = await supabase
-          .from(tableName)
-          .select("*")
-          .eq("id", item.id)
-          .single();
-        
+        let data, error;
+
+        if (type === 'product_request') {
+          // Manually fetch request then linked donation image for reliability
+          const { data: reqData, error: reqError } = await supabase
+            .from('product_requests')
+            .select("*")
+            .eq("id", item.id)
+            .single();
+
+          if (!reqError && reqData && reqData.product_donation_id) {
+            const { data: donData } = await supabase
+              .from('product_donations')
+              .select("image_url")
+              .eq("id", reqData.product_donation_id)
+              .single();
+
+            if (donData) {
+              reqData.product_image_url = donData.image_url;
+            }
+          }
+          data = reqData;
+          error = reqError;
+        } else {
+          const { data: fetchRes, error: fetchErr } = await supabase
+            .from(tableName)
+            .select("*")
+            .eq("id", item.id)
+            .single();
+          data = fetchRes;
+          error = fetchErr;
+        }
+
         if (!error && data) {
           let processed = data;
           // Special handling for verification pipe-separated fields
           if (type === 'verification') {
-            const hasPipe = (data.affidavit_url && String(data.affidavit_url).includes('|')) || 
-                            (data.affidavit_name && String(data.affidavit_name).includes('|'));
+            const hasPipe = (data.affidavit_url && String(data.affidavit_url).includes('|')) ||
+              (data.affidavit_name && String(data.affidavit_name).includes('|'));
             if (hasPipe) {
               const urls = String(data.affidavit_url || '').split('|');
               const names = String(data.affidavit_name || '').split('|');
@@ -326,49 +353,91 @@ function AdminPanel() {
     bidEndDate: "",
   });
   const [biddingLoading, setBiddingLoading] = useState(false);
+  const [globalPendingCounts, setGlobalPendingCounts] = useState({
+    cashRequests: 0,
+    cashDonations: 0,
+    productDonations: 0,
+    productRequests: 0,
+  });
 
   const sortByStatus = (items) => {  // store verification requests, cash requests, donations
-    const priority = { pending: 0, approved: 1, rejected: 2 };
+    const priority = { pending: 0, waiting_payment: 1, approved: 2, rejected: 3 };
 
     return [...items].sort((a, b) => {
-      const aPriority = priority[a.status] ?? 3;
-      const bPriority = priority[b.status] ?? 3;
+      const aStatus = (a.status || "").toLowerCase();
+      const bStatus = (b.status || "").toLowerCase();
+      
+      const aPriority = priority[aStatus] ?? 4;
+      const bPriority = priority[bStatus] ?? 4;
 
       if (aPriority !== bPriority) {
         return aPriority - bPriority;
       }
 
-      // For same status, show newest first
-      return new Date(b.created_at) - new Date(a.created_at);
+      // For pending, use created_at. For others, use updated_at to show recently processed first.
+      const aDate = (aStatus !== 'pending' && a.updated_at) ? new Date(a.updated_at) : new Date(a.created_at || 0);
+      const bDate = (bStatus !== 'pending' && b.updated_at) ? new Date(b.updated_at) : new Date(b.created_at || 0);
+        
+      return bDate.getTime() - aDate.getTime();
     });
+  };
+
+  const refreshGlobalPendingCounts = async () => {
+    try {
+      const countsRes = await Promise.all([
+        supabase.from("cash_requests").select("id", { count: 'exact', head: true }).eq("status", "pending"),
+        supabase.from("cash_donations").select("id", { count: 'exact', head: true }).eq("status", "pending").neq("status", "waiting_payment"),
+        supabase.from("product_donations").select("id", { count: 'exact', head: true }).eq("status", "pending"),
+        supabase.from("product_requests").select("id", { count: 'exact', head: true }).eq("status", "pending"),
+      ]);
+
+      setGlobalPendingCounts({
+        cashRequests: countsRes[0].count || 0,
+        cashDonations: countsRes[1].count || 0,
+        productDonations: countsRes[2].count || 0,
+        productRequests: countsRes[3].count || 0,
+      });
+    } catch (err) {
+      console.error("Error refreshing pending counts:", err);
+    }
   };
 
   // Sorting function for all sections
   const sortItems = (items, sortBy) => {
     const sorted = [...items];
+    const statusPriority = { pending: 0, waiting_payment: 1, approved: 2, rejected: 3 };
 
-    switch (sortBy) {
-      case 'newest':
-        return sorted.sort((a, b) => new Date(b.created_at || b.bid_start_date) - new Date(a.created_at || a.bid_start_date));
-      case 'oldest':
-        return sorted.sort((a, b) => new Date(a.created_at || a.bid_start_date) - new Date(b.created_at || b.bid_start_date));
-      case 'name-asc':
-        return sorted.sort((a, b) => {
-          const nameA = (a.user_name || a.product_name || '').toLowerCase();
-          const nameB = (b.user_name || b.product_name || '').toLowerCase();
-          return nameA.localeCompare(nameB);
-        });
-      case 'name-desc':
-        return sorted.sort((a, b) => {
-          const nameA = (a.user_name || a.product_name || '').toLowerCase();
-          const nameB = (b.user_name || b.product_name || '').toLowerCase();
-          return nameB.localeCompare(nameA);
-        });
-      case 'status':
-        return sortByStatus(sorted);
-      default:
-        return sorted;
-    }
+    return sorted.sort((a, b) => {
+      // 1. Always prioritize Pending first
+      const aStatus = (a.status || "").toLowerCase();
+      const bStatus = (b.status || "").toLowerCase();
+      
+      const aP = statusPriority[aStatus] ?? 4;
+      const bP = statusPriority[bStatus] ?? 4;
+      if (aP !== bP) return aP - bP;
+
+      // 2. If statuses are same, apply the requested sort
+      switch (sortBy) {
+        case 'newest':
+          const aDateN = a.status === 'pending' ? new Date(a.created_at) : new Date(a.updated_at || a.created_at);
+          const bDateN = b.status === 'pending' ? new Date(b.created_at) : new Date(b.updated_at || b.created_at);
+          return bDateN - aDateN;
+        case 'oldest':
+          return new Date(a.created_at || 0) - new Date(b.created_at || 0);
+        case 'name-asc':
+          const nameAA = (a.user_name || a.product_name || '').toLowerCase();
+          const nameBA = (b.user_name || b.product_name || '').toLowerCase();
+          return nameAA.localeCompare(nameBA);
+        case 'name-desc':
+          const nameAD = (a.user_name || a.product_name || '').toLowerCase();
+          const nameBD = (b.user_name || b.product_name || '').toLowerCase();
+          return nameBD.localeCompare(nameAD);
+        case 'status':
+          return 0; // Already handled by priority check above
+        default:
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      }
+    });
   };
 
   // Load all data function
@@ -378,6 +447,9 @@ function AdminPanel() {
     setLoading(true);
 
     try {
+      // Fetch pending counts for all categories
+      await refreshGlobalPendingCounts();
+
       // Initialize first page for all
       await Promise.all([
         loadVerificationsSeparately(0, false),
@@ -404,36 +476,46 @@ function AdminPanel() {
       const from = page * ITEMS_PER_PAGE;
       const to = from + ITEMS_PER_PAGE - 1;
 
-      let query = supabase
+      // 1. Fetch ALL pending items first
+      let pendingData = [];
+      if (page === 0) {
+        const { data: pData } = await supabase
+          .from("cash_requests")
+          .select("id, user_id, user_name, user_email, status, amount, category, description, created_at")
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false });
+        pendingData = pData || [];
+      }
+
+      // 2. Fetch others with pagination
+      let otherQuery = supabase
         .from("cash_requests")
-        .select("id, user_name, user_email, status, amount, category, created_at", { count: 'exact' });
+        .select("id, user_id, user_name, user_email, status, amount, category, description, created_at", { count: 'exact' })
+        .neq('status', 'pending');
 
       if (cashRequestStatusFilter !== 'all') {
-        query = query.eq('status', cashRequestStatusFilter);
+        otherQuery = otherQuery.eq('status', cashRequestStatusFilter);
       }
 
-      if (cashRequestSearch.trim()) {
-        const search = `%${cashRequestSearch.toLowerCase()}%`;
-        query = query.or(`user_name.ilike.${search},user_email.ilike.${search},amount.ilike.${search},category.ilike.${search}`);
-      }
-
-      const { data, count, error } = await query
+      const { data: otherData, count, error } = await otherQuery
         .order("created_at", { ascending: false })
         .range(from, to);
 
       if (error) throw error;
 
+      const combinedData = page === 0 ? [...pendingData, ...(otherData || [])] : (otherData || []);
+
       if (append) {
         setCashRequests(prev => {
           const existingIds = new Set(prev.map(i => i.id));
-          const newItems = (data || []).filter(i => !existingIds.has(i.id));
-          return [...prev, ...newItems];
+          const newItems = combinedData.filter(i => !existingIds.has(i.id));
+          return sortByStatus([...prev, ...newItems]);
         });
       } else {
-        setCashRequests(data || []);
+        setCashRequests(sortByStatus(combinedData));
       }
-      setHasMoreCashRequests(data && data.length === ITEMS_PER_PAGE);
-      if (count !== null) setCashRequestTotal(count);
+      setHasMoreCashRequests(otherData && otherData.length === ITEMS_PER_PAGE);
+      if (count !== null) setCashRequestTotal(count + (page === 0 ? pendingData.length : 0));
       setCashRequestPage(page);
     } catch (err) {
       console.error("Error loading cash requests:", err);
@@ -451,39 +533,47 @@ function AdminPanel() {
       const from = page * ITEMS_PER_PAGE;
       const to = from + ITEMS_PER_PAGE - 1;
 
-      let query = supabase
+      // 1. Fetch ALL pending items first
+      let pendingData = [];
+      if (page === 0) {
+        const { data: pData } = await supabase
+          .from("cash_donations")
+          .select("id, user_id, user_name, user_email, status, amount, payment_gateway, created_at")
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false });
+        pendingData = pData || [];
+      }
+
+      // 2. Fetch others with pagination
+      let otherQuery = supabase
         .from("cash_donations")
-        .select("id, user_name, user_email, status, amount, payment_gateway, created_at", { count: 'exact' });
+        .select("id, user_id, user_name, user_email, status, amount, payment_gateway, created_at", { count: 'exact' })
+        .neq('status', 'pending')
+        .neq('status', 'waiting_payment'); // Still hide incomplete Stripe payments
 
       if (cashDonationStatusFilter !== 'all') {
-        query = query.eq('status', cashDonationStatusFilter);
-      } else {
-        // Still hide incomplete Stripe payments if showing 'all'
-        query = query.neq('status', 'waiting_payment');
+        otherQuery = otherQuery.eq('status', cashDonationStatusFilter);
       }
 
-      if (cashDonationSearch.trim()) {
-        const search = `%${cashDonationSearch.toLowerCase()}%`;
-        query = query.or(`user_name.ilike.${search},user_email.ilike.${search},amount.ilike.${search},payment_gateway.ilike.${search}`);
-      }
-
-      const { data, count, error } = await query
+      const { data: otherData, count, error } = await otherQuery
         .order("created_at", { ascending: false })
         .range(from, to);
 
       if (error) throw error;
 
+      const combinedData = page === 0 ? [...pendingData, ...(otherData || [])] : (otherData || []);
+
       if (append) {
         setCashDonations(prev => {
           const existingIds = new Set(prev.map(i => i.id));
-          const newItems = (data || []).filter(i => !existingIds.has(i.id));
-          return [...prev, ...newItems];
+          const newItems = combinedData.filter(i => !existingIds.has(i.id));
+          return sortByStatus([...prev, ...newItems]);
         });
       } else {
-        setCashDonations(data || []);
+        setCashDonations(sortByStatus(combinedData));
       }
-      setHasMoreCashDonations(data && data.length === ITEMS_PER_PAGE);
-      if (count !== null) setCashDonationTotal(count);
+      setHasMoreCashDonations(otherData && otherData.length === ITEMS_PER_PAGE);
+      if (count !== null) setCashDonationTotal(count + (page === 0 ? pendingData.length : 0));
       setCashDonationPage(page);
     } catch (err) {
       console.error("Error loading cash donations:", err);
@@ -501,40 +591,49 @@ function AdminPanel() {
       const from = page * ITEMS_PER_PAGE;
       const to = from + ITEMS_PER_PAGE - 1;
 
-      let query = supabase
-        .from("product_donations")
-        .select("id, user_name, status, product_name, category, created_at, image_url, description", { count: 'exact' });
-
-      if (productDonationStatusFilter !== 'all') {
-        query = query.eq('status', productDonationStatusFilter);
+      // 1. Fetch ALL pending items first to ensure they are always visible on page 1
+      let pendingData = [];
+      if (page === 0) {
+        const { data: pData } = await supabase
+          .from("product_donations")
+          .select("id, user_id, user_name, user_email, status, product_name, category, created_at, image_url, description")
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false });
+        pendingData = pData || [];
       }
+
+      // 2. Fetch others with pagination
+      let otherQuery = supabase
+        .from("product_donations")
+        .select("id, user_id, user_name, user_email, status, product_name, category, created_at, image_url, description", { count: 'exact' })
+        .neq('status', 'pending');
 
       if (productDonationCategoryFilter !== 'all') {
-        query = query.eq('category', productDonationCategoryFilter);
+        otherQuery = otherQuery.eq('category', productDonationCategoryFilter);
+      }
+      if (productDonationStatusFilter !== 'all') {
+        otherQuery = otherQuery.eq('status', productDonationStatusFilter);
       }
 
-      if (productDonationSearch.trim()) {
-        const search = `%${productDonationSearch.toLowerCase()}%`;
-        query = query.or(`user_name.ilike.${search},product_name.ilike.${search},category.ilike.${search}`);
-      }
-
-      const { data, count, error } = await query
+      const { data: otherData, count, error } = await otherQuery
         .order("created_at", { ascending: false })
         .range(from, to);
 
       if (error) throw error;
 
+      const combinedData = page === 0 ? [...pendingData, ...(otherData || [])] : (otherData || []);
+
       if (append) {
         setProductDonations(prev => {
           const existingIds = new Set(prev.map(i => i.id));
-          const newItems = (data || []).filter(i => !existingIds.has(i.id));
-          return [...prev, ...newItems];
+          const newItems = combinedData.filter(i => !existingIds.has(i.id));
+          return sortByStatus([...prev, ...newItems]);
         });
       } else {
-        setProductDonations(data || []);
+        setProductDonations(sortByStatus(combinedData));
       }
-      setHasMoreProductDonations(data && data.length === ITEMS_PER_PAGE);
-      if (count !== null) setProductDonationTotal(count);
+      setHasMoreProductDonations(otherData && otherData.length === ITEMS_PER_PAGE);
+      if (count !== null) setProductDonationTotal(count + (page === 0 ? pendingData.length : 0));
       setProductDonationPage(page);
     } catch (err) {
       console.error("Error loading product donations:", err);
@@ -552,36 +651,46 @@ function AdminPanel() {
       const from = page * ITEMS_PER_PAGE;
       const to = from + ITEMS_PER_PAGE - 1;
 
-      let query = supabase
+      // 1. Fetch ALL pending items first
+      let pendingData = [];
+      if (page === 0) {
+        const { data: pData } = await supabase
+          .from("product_requests")
+          .select("id, user_id, user_name, user_email, status, product_name, product_category, created_at")
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false });
+        pendingData = pData || [];
+      }
+
+      // 2. Fetch others with pagination
+      let otherQuery = supabase
         .from("product_requests")
-        .select("id, user_name, status, product_name, product_category, created_at", { count: 'exact' });
+        .select("id, user_id, user_name, user_email, status, product_name, product_category, created_at", { count: 'exact' })
+        .neq('status', 'pending');
 
       if (productRequestStatusFilter !== 'all') {
-        query = query.eq('status', productRequestStatusFilter);
+        otherQuery = otherQuery.eq('status', productRequestStatusFilter);
       }
 
-      if (productRequestSearch.trim()) {
-        const search = `%${productRequestSearch.toLowerCase()}%`;
-        query = query.or(`user_name.ilike.${search},product_name.ilike.${search},product_category.ilike.${search}`);
-      }
-
-      const { data, count, error } = await query
+      const { data: otherData, count, error } = await otherQuery
         .order("created_at", { ascending: false })
         .range(from, to);
 
       if (error) throw error;
 
+      const combinedData = page === 0 ? [...pendingData, ...(otherData || [])] : (otherData || []);
+
       if (append) {
         setProductRequests(prev => {
           const existingIds = new Set(prev.map(i => i.id));
-          const newItems = (data || []).filter(i => !existingIds.has(i.id));
-          return [...prev, ...newItems];
+          const newItems = combinedData.filter(i => !existingIds.has(i.id));
+          return sortByStatus([...prev, ...newItems]);
         });
       } else {
-        setProductRequests(data || []);
+        setProductRequests(sortByStatus(combinedData));
       }
-      setHasMoreProductRequests(data && data.length === ITEMS_PER_PAGE);
-      if (count !== null) setProductRequestTotal(count);
+      setHasMoreProductRequests(otherData && otherData.length === ITEMS_PER_PAGE);
+      if (count !== null) setProductRequestTotal(count + (page === 0 ? pendingData.length : 0));
       setProductRequestPage(page);
     } catch (err) {
       console.error("Error loading product requests:", err);
@@ -678,9 +787,20 @@ function AdminPanel() {
       const to = from + ITEMS_PER_PAGE - 1;
 
       // Try loading with specific columns first
-     let query = supabase
-  .from("verification_requests")
-  .select("*", { count: "exact" });
+      let query = supabase
+        .from("verification_requests")
+        .select("*", { count: "exact" });
+
+      // Handle Sorting
+      if (verificationSortBy === 'oldest') {
+        query = query.order("created_at", { ascending: true });
+      } else if (verificationSortBy === 'name-asc') {
+        query = query.order("user_name", { ascending: true });
+      } else if (verificationSortBy === 'name-desc') {
+        query = query.order("user_name", { ascending: false });
+      } else {
+        query = query.order("created_at", { ascending: false });
+      }
 
       if (verificationStatusFilter !== 'all') {
         query = query.eq('status', verificationStatusFilter);
@@ -749,10 +869,10 @@ function AdminPanel() {
           // Prevent duplicates
           const existingIds = new Set(prev.map(v => v.id));
           const newItems = processedData.filter(v => !existingIds.has(v.id));
-          return [...prev, ...newItems];
+          return sortByStatus([...prev, ...newItems]);
         });
       } else {
-        setVerifications(processedData);
+        setVerifications(sortByStatus(processedData));
       }
 
       setHasMoreVerifications(data.length === ITEMS_PER_PAGE);
@@ -856,9 +976,10 @@ function AdminPanel() {
     cashRequestSearch, cashRequestStatusFilter,
     cashDonationSearch, cashDonationStatusFilter,
     productDonationSearch, productDonationStatusFilter, productDonationCategoryFilter,
-    productRequestSearch, productRequestStatusFilter,
+    productRequestSearch, productRequestStatusFilter, productRequestSortBy,
     biddingSearch, biddingStatusFilter,
-    activeTab
+    activeTab,
+    verificationSortBy, cashRequestSortBy, cashDonationSortBy, productDonationSortBy
   ]);
 
   // Reload functions for after actions (approve/reject)
@@ -917,6 +1038,9 @@ function AdminPanel() {
   const [documentLoading, setDocumentLoading] = useState(false);
   const [rejectModal, setRejectModal] = useState(null); // { type: 'verification'|'request'|'donation', id: number, name: string }
   const [rejectionReason, setRejectionReason] = useState("");
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
 
   const handleViewDocument = async (filePath, fileName) => {
     setDocumentLoading(true);
@@ -980,6 +1104,7 @@ function AdminPanel() {
       );
 
       setFeedback({ type: "success", message: "User verified successfully." });
+      refreshGlobalPendingCounts();
       reloadVerifications();
     } catch (error) {
       setFeedback({ type: "error", message: "Error verifying user: " + error.message });
@@ -1036,6 +1161,7 @@ function AdminPanel() {
       setRejectionReason("");
 
       // Still reload to ensure sync
+      refreshGlobalPendingCounts();
       reloadVerifications();
     } catch (error) {
       setFeedback({ type: "error", message: "Error rejecting verification: " + error.message });
@@ -1077,6 +1203,7 @@ function AdminPanel() {
       }
 
       setFeedback({ type: "success", message: "Cash request approved." });
+      refreshGlobalPendingCounts();
       reloadCashRequests();
     } catch (error) {
       setFeedback({ type: "error", message: "Error approving request: " + error.message });
@@ -1125,6 +1252,7 @@ function AdminPanel() {
       setFeedback({ type: "success", message: "Cash request rejected." });
       setRejectModal(null);
       setRejectionReason("");
+      refreshGlobalPendingCounts();
       reloadCashRequests();
     } catch (error) {
       setFeedback({ type: "error", message: "Error rejecting request: " + error.message });
@@ -1166,6 +1294,7 @@ function AdminPanel() {
       }
 
       setFeedback({ type: "success", message: "Donation approved." });
+      refreshGlobalPendingCounts();
       reloadCashDonations();
     } catch (error) {
       setFeedback({ type: "error", message: "Error approving donation: " + error.message });
@@ -1214,6 +1343,7 @@ function AdminPanel() {
       setFeedback({ type: "success", message: "Donation rejected." });
       setRejectModal(null);
       setRejectionReason("");
+      refreshGlobalPendingCounts();
       reloadCashDonations();
     } catch (error) {
       setFeedback({ type: "error", message: "Error rejecting donation: " + error.message });
@@ -1260,6 +1390,7 @@ function AdminPanel() {
       }
 
       setFeedback({ type: "success", message: "Product donation approved." });
+      refreshGlobalPendingCounts();
       reloadProductDonations();
     } catch (error) {
       setFeedback({ type: "error", message: "Error approving product donation: " + error.message });
@@ -1308,6 +1439,7 @@ function AdminPanel() {
       setFeedback({ type: "success", message: "Product donation rejected." });
       setRejectModal(null);
       setRejectionReason("");
+      refreshGlobalPendingCounts();
       reloadProductDonations();
     } catch (error) {
       setFeedback({ type: "error", message: "Error rejecting product donation: " + error.message });
@@ -1349,6 +1481,7 @@ function AdminPanel() {
       }
 
       setFeedback({ type: "success", message: "Product request approved." });
+      refreshGlobalPendingCounts();
       reloadProductRequests();
     } catch (error) {
       setFeedback({ type: "error", message: "Error approving product request: " + error.message });
@@ -1397,6 +1530,7 @@ function AdminPanel() {
       setFeedback({ type: "success", message: "Product request rejected." });
       setRejectModal(null);
       setRejectionReason("");
+      refreshGlobalPendingCounts();
       reloadProductRequests();
     } catch (error) {
       setFeedback({ type: "error", message: "Error rejecting product request: " + error.message });
@@ -1550,15 +1684,15 @@ function AdminPanel() {
         const [datePart] = dateStr.split('T');
         const [y, m, d] = datePart.split('-').map(Number);
         return (
-          dateObj.getFullYear() === y && 
-          (dateObj.getMonth() + 1) === m && 
+          dateObj.getFullYear() === y &&
+          (dateObj.getMonth() + 1) === m &&
           dateObj.getDate() === d &&
           y.toString().length === 4
         );
       };
 
-      if (!validateDateComponents(biddingFormData.bidStartDate, startDate) || 
-          !validateDateComponents(biddingFormData.bidEndDate, endDate)) {
+      if (!validateDateComponents(biddingFormData.bidStartDate, startDate) ||
+        !validateDateComponents(biddingFormData.bidEndDate, endDate)) {
         setBiddingFeedback({ type: "error", message: "Invalid date or year format. Please check the dates (e.g., April 31 does not exist) and ensure year is 4 digits." });
         return;
       }
@@ -1602,21 +1736,28 @@ function AdminPanel() {
       });
 
       // Create bidding product
-      const { data, error } = await supabase.from("bidding_products").insert([
-        {
-          product_donation_id: selectedProductForBidding.id,
-          product_name: selectedProductForBidding.product_name || "Unnamed Product",
-          product_category: selectedProductForBidding.category,
-          product_description: selectedProductForBidding.description,
-          product_image_url: selectedProductForBidding.image_url,
-          starting_price: parseFloat(biddingFormData.startingPrice),
-          current_highest_bid: parseFloat(biddingFormData.startingPrice),
-          bid_start_date: startDateISO,
-          bid_end_date: endDateISO,
-          status: status,
-          created_by_admin_id: adminUserId,
-        },
-      ]).select();
+      const insertData = {
+        product_donation_id: selectedProductForBidding.id,
+        product_name: selectedProductForBidding.product_name || "Unnamed Product",
+        product_category: selectedProductForBidding.category,
+        product_description: selectedProductForBidding.description,
+        product_image_url: selectedProductForBidding.image_url,
+        starting_price: parseFloat(biddingFormData.startingPrice),
+        current_highest_bid: parseFloat(biddingFormData.startingPrice),
+        bid_start_date: startDateISO,
+        bid_end_date: endDateISO,
+        status: status,
+      };
+
+      // Add admin ID if available
+      if (adminUserId) {
+        insertData.created_by_admin_id = adminUserId;
+      }
+
+      const { data, error } = await supabase
+        .from("bidding_products")
+        .insert([insertData])
+        .select();
 
       if (error) {
         console.error("Error creating bidding product:", error);
@@ -1675,7 +1816,7 @@ function AdminPanel() {
             // Should be active
             await supabase
               .from("bidding_products")
-              .update({ 
+              .update({
                 status: "active",
                 winner_id: null,
                 winner_name: null,
@@ -1729,14 +1870,16 @@ function AdminPanel() {
 
           // Get the highest bidder (winning bid)
           if (bidding.highest_bidder_id) {
-            // Update bidding product with winner
+            // Update bidding product with winner - Mark as COMPLETED as requested
             const { error: updateError } = await supabase
               .from("bidding_products")
               .update({
-                status: "ended",
+                status: "completed",
                 winner_id: bidding.highest_bidder_id,
                 winner_name: bidding.highest_bidder_name,
                 winner_email: bidding.highest_bidder_email,
+                payment_verified: false,
+                delivery_arranged: false
               })
               .eq("id", bidding.id);
 
@@ -1803,46 +1946,53 @@ function AdminPanel() {
             // No bids placed, mark as ended and mark as unread for admin
             await supabase
               .from("bidding_products")
-              .update({ 
+              .update({
                 status: "ended",
                 winner_name: "NO_BIDS_UNREAD" // Internal flag for unread failed auction
               })
               .eq("id", bidding.id);
 
-            // Move back to product donations (approve status) so it can be promoted again or requested normally
-            if (bidding.product_donation_id) {
-              await supabase
-                .from("product_donations")
-                .update({ status: "approved" })
-                .eq("id", bidding.product_donation_id);
-              
-              // We KEEP the bidding record so it shows as "ENDED" in the admin panel
-              // but it's no longer active.
-            }
-
             // Notify admin that no bids were placed and product was reverted
-            if (adminUsers.data && adminUsers.data.length > 0) {
+            if (adminUsers && adminUsers.data && adminUsers.data.length > 0) {
               for (const admin of adminUsers.data) {
                 await notifyUser(
                   admin.id,
                   admin.email,
                   admin.name,
                   "bid_ended",
-                  "Bidding Ended - Reverted to Requests",
-                  `Bidding for "${bidding.product_name}" ended with no bids. It has been moved back to Product Donations.`,
-                  `The bidding period for "${bidding.product_name}" has expired without any participants. The item has been automatically moved back to the Product Donations list so you can re-promote it if needed.`,
+                  "Bidding Ended - No Bids",
+                  `Bidding for "${bidding.product_name}" ended with no bids.`,
+                  `The bidding period for "${bidding.product_name}" has expired without any participants.`,
                   bidding.id
                 );
               }
             }
           }
         }
-
+        
         // Reload both bidding products and product donations to show updated status
         await Promise.all([
           reloadBiddingProducts(),
           loadProductDonationsSeparately(0, false)
         ]);
+      }
+
+      // 4. SYNC EXISTING: Mark any older ended auctions with no bids as "NEW" if they haven't been seen
+      const { data: oldFailed } = await supabase
+        .from("bidding_products")
+        .select("id")
+        .eq("status", "ended")
+        .is("highest_bidder_id", null)
+        .is("winner_name", null);
+
+      if (oldFailed && oldFailed.length > 0) {
+        for (const f of oldFailed) {
+          await supabase
+            .from("bidding_products")
+            .update({ winner_name: "NO_BIDS_UNREAD" })
+            .eq("id", f.id);
+        }
+        await reloadBiddingProducts();
       }
     } catch (error) {
       console.error("Error checking and setting winners:", error);
@@ -1887,25 +2037,12 @@ function AdminPanel() {
     const actionId = `bid-verify-${biddingId}`;
     try {
       setSubmittingId(actionId);
-      // Get current bidding product
-      const { data: currentBidding } = await supabase
-        .from("bidding_products")
-        .select("*")
-        .eq("id", biddingId)
-        .single();
-
-      if (!currentBidding) throw new Error("Bidding product not found");
-
+      
       // Update payment_verified
-      // Keep status as "ended" (will show as "Action Required" in UI until delivery is arranged)
-      // Only change to "completed" when both payment verified AND delivery arranged
-      const newStatus = (currentBidding.payment_verified && currentBidding.delivery_arranged) ? "completed" : "ended";
-
       const { error } = await supabase
         .from("bidding_products")
         .update({
           payment_verified: true,
-          status: newStatus,
           updated_at: new Date().toISOString()
         })
         .eq("id", biddingId);
@@ -1920,6 +2057,7 @@ function AdminPanel() {
         .single();
 
       if (bidding && bidding.winner_id) {
+        setSelectedItem(bidding); // Update modal data immediately
         await notifyUser(
           bidding.winner_id,
           bidding.winner_email,
@@ -1942,15 +2080,32 @@ function AdminPanel() {
     }
   };
 
-  // Mark delivery as arranged
   const handleArrangeDelivery = async (biddingId) => {
     const actionId = `bid-deliver-${biddingId}`;
     try {
       setSubmittingId(actionId);
+      
+      // Get current bidding product to check payment status
+      const { data: item } = await supabase
+        .from('bidding_products')
+        .select('payment_verified')
+        .eq('id', biddingId)
+        .single();
+
+      if (!item?.payment_verified) {
+        alert("Please verify payment first before arranging delivery.");
+        return;
+      }
+
+      // Update delivery status
       const { error } = await supabase
-        .from("bidding_products")
-        .update({ delivery_arranged: true, status: "completed" })
-        .eq("id", biddingId);
+        .from('bidding_products')
+        .update({ 
+          delivery_arranged: true,
+          status: 'completed', // Keep as completed as requested
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', biddingId);
 
       if (error) throw error;
 
@@ -1962,6 +2117,7 @@ function AdminPanel() {
         .single();
 
       if (bidding && bidding.winner_id) {
+        setSelectedItem(bidding); // Update modal data immediately
         await notifyUser(
           bidding.winner_id,
           bidding.winner_email,
@@ -1988,7 +2144,7 @@ function AdminPanel() {
   const handleEndAuction = async (biddingId) => {
     try {
       const now = new Date().toISOString();
-      
+
       // We first fetch the current item to check its status
       const { data: currentItem } = await supabase
         .from("bidding_products")
@@ -2009,9 +2165,9 @@ function AdminPanel() {
         setFeedback({ type: "success", message: "Upcoming auction removed successfully!" });
       } else {
         // For active auctions, we mark as ended
-        const updateData = { 
-          status: "ended", 
-          bid_end_date: now 
+        const updateData = {
+          status: "ended",
+          bid_end_date: now
         };
 
         const { error } = await supabase
@@ -2035,9 +2191,9 @@ function AdminPanel() {
     try {
       const { error } = await supabase
         .from("bidding_products")
-        .update({ 
-          status: "active", 
-          payment_verified: false, 
+        .update({
+          status: "active",
+          payment_verified: false,
           delivery_arranged: false,
           winner_id: null,
           winner_name: null,
@@ -2058,16 +2214,37 @@ function AdminPanel() {
   // Check for ended bids on component mount and periodically
   useEffect(() => {
     checkAndSetWinners();
-    // Check every 5 minutes for ended bids
-    const interval = setInterval(checkAndSetWinners, 5 * 60 * 1000);
-    return () => clearInterval(interval);
+
+    // Setup Realtime Subscription for bidding_products
+    const subscription = supabase
+      .channel('admin-bidding-sync')
+      .on('postgres_changes', { 
+        event: '*', // Listen to ALL events (INSERT, UPDATE, DELETE)
+        schema: 'public', 
+        table: 'bidding_products' 
+      }, (payload) => {
+        console.log('Realtime admin update received:', payload);
+        // Add a small delay then reload to be 100% sure we have the latest joined data/amounts
+        setTimeout(() => {
+          reloadBiddingProducts();
+        }, 800);
+      })
+      .subscribe();
+
+    // Check every 1 minute for ended bids as fallback
+    const interval = setInterval(checkAndSetWinners, 1 * 60 * 1000);
+    
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(subscription);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
     <div className="admin-layout">
       {/* Sidebar Navigation */}
-      <aside className="admin-sidebar no-scrollbar">
+      <aside className={`admin-sidebar no-scrollbar ${isSidebarOpen ? 'is-open' : ''}`}>
         <div className="sidebar-header">
           <div className="sidebar-website-logo">
             <div className="logo-icon">
@@ -2107,10 +2284,7 @@ function AdminPanel() {
             <div className="nav-item-content">
               <span className="nav-item-text">Cash Requests</span>
             </div>
-            {(() => {
-              const pendingCount = cashRequests.filter((r) => r.status === "pending").length;
-              return pendingCount > 0 ? <span className="nav-item-badge badge-highlight">{pendingCount}</span> : null;
-            })()}
+            {globalPendingCounts.cashRequests > 0 && <span className="nav-item-badge badge-highlight">{globalPendingCounts.cashRequests}</span>}
           </button>
 
           <button
@@ -2120,10 +2294,7 @@ function AdminPanel() {
             <div className="nav-item-content">
               <span className="nav-item-text">Cash Donations</span>
             </div>
-            {(() => {
-              const pendingCount = cashDonations.filter((d) => d.status === "pending").length;
-              return pendingCount > 0 ? <span className="nav-item-badge badge-highlight">{pendingCount}</span> : null;
-            })()}
+            {globalPendingCounts.cashDonations > 0 && <span className="nav-item-badge badge-highlight">{globalPendingCounts.cashDonations}</span>}
           </button>
 
           <button
@@ -2133,10 +2304,7 @@ function AdminPanel() {
             <div className="nav-item-content">
               <span className="nav-item-text">Product Donations</span>
             </div>
-            {(() => {
-              const pendingCount = productDonations.filter((d) => d.status === "pending").length;
-              return pendingCount > 0 ? <span className="nav-item-badge badge-highlight">{pendingCount}</span> : null;
-            })()}
+            {globalPendingCounts.productDonations > 0 && <span className="nav-item-badge badge-highlight">{globalPendingCounts.productDonations}</span>}
           </button>
 
           <button
@@ -2146,10 +2314,7 @@ function AdminPanel() {
             <div className="nav-item-content">
               <span className="nav-item-text">Product Requests</span>
             </div>
-            {(() => {
-              const pendingCount = productRequests.filter((r) => r.status === "pending").length;
-              return pendingCount > 0 ? <span className="nav-item-badge badge-highlight">{pendingCount}</span> : null;
-            })()}
+            {globalPendingCounts.productRequests > 0 && <span className="nav-item-badge badge-highlight">{globalPendingCounts.productRequests}</span>}
           </button>
 
 
@@ -2163,16 +2328,17 @@ function AdminPanel() {
             {(() => {
               const unreadFailedCount = biddingProducts.filter(b => b.status === "ended" && b.winner_name === "NO_BIDS_UNREAD").length;
               const pendingActionCount = biddingProducts.filter(b => {
-                const needsPaymentAction = b.status === "ended" && b.highest_bidder_name && !b.payment_verified;
-                const needsDeliveryAction = b.status === "ended" && b.highest_bidder_name && b.payment_verified && !b.delivery_arranged;
-                return needsPaymentAction || needsDeliveryAction;
+                // Now successful bids are 'completed'. They stay in notifications until both verified.
+                const isSuccessful = b.status === "completed" || (b.status === "ended" && b.highest_bidder_id);
+                const needsAction = isSuccessful && (!b.payment_verified || !b.delivery_arranged);
+                return needsAction;
               }).length;
               const totalCount = unreadFailedCount + pendingActionCount;
-              
+
               if (totalCount === 0) return null;
-              
+
               return (
-                <span className={`nav-item-badge ${unreadFailedCount > 0 ? 'pulse-badge-red' : ''}`}>
+                <span className={`nav-item-badge ${unreadFailedCount > 0 || pendingActionCount > 0 ? 'pulse-badge-red' : ''}`}>
                   {totalCount}
                 </span>
               );
@@ -2183,10 +2349,18 @@ function AdminPanel() {
         <div className="sidebar-footer"></div>
       </aside>
 
+      {/* Mobile Sidebar Overlay */}
+      {isSidebarOpen && (
+        <div className="sidebar-overlay" onClick={() => setIsSidebarOpen(false)}></div>
+      )}
+
       <main className="admin-main">
         <header className="admin-header">
-          <div className="header-title">
-            <h2>{activeTab.replace('-', ' ')}</h2>
+          <div className="header-title" style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <button className="mobile-menu-btn" onClick={toggleSidebar}>
+              <Menu size={24} />
+            </button>
+            <h2 style={{ textTransform: 'capitalize' }}>{activeTab.replace('-', ' ')}</h2>
           </div>
           <div className="header-actions">
             <button
@@ -2805,21 +2979,52 @@ function AdminPanel() {
                         <div className="admin-cards-grid">
                           {biddingProducts
                             .sort((a, b) => {
-                              if (biddingSortBy === 'newest') return new Date(b.created_at) - new Date(a.created_at);
-                              if (biddingSortBy === 'oldest') return new Date(a.created_at) - new Date(b.created_at);
-                              if (biddingSortBy === 'name-asc') return (a.product_name || '').localeCompare(b.product_name || '');
-                              if (biddingSortBy === 'name-desc') return (b.product_name || '').localeCompare(a.product_name || '');
-                              return 0;
+                              // Custom Priority: pending (0), active (1), upcoming (2), completed (3), ended (4)
+                              // First, calculate display status for both to identify 'pending'
+                              const getDisplayStatus = (item) => {
+                                if (item.status === 'finished') return 'completed';
+                                if (item.status === 'ended' || item.status === 'completed' || item.status === 'finished') {
+                                  if (item.highest_bidder_id && (!item.payment_verified || !item.delivery_arranged)) {
+                                    return 'pending';
+                                  }
+                                  if (!item.highest_bidder_id) return 'ended';
+                                  if (item.payment_verified && item.delivery_arranged) return 'completed';
+                                }
+                                return item.status;
+                              };
+
+                              const statusA = getDisplayStatus(a);
+                              const statusB = getDisplayStatus(b);
+
+                              const statusPriority = { 
+                                pending: 0, 
+                                active: 1, 
+                                upcoming: 2, 
+                                completed: 3, 
+                                ended: 4 
+                              };
+                              
+                              const aP = statusPriority[statusA] ?? 5;
+                              const bP = statusPriority[statusB] ?? 5;
+
+                              if (aP !== bP) return aP - bP;
+
+                              // Within same status, sort by newest
+                              return new Date(b.created_at) - new Date(a.created_at);
                             })
                             .map((bidding) => {
                               // Determine display status for UI
                               let displayStatus = bidding.status;
-                              if (bidding.status === 'ended') {
-                                // Only show pending if there's actually a winner to process
+                              if (bidding.status === 'finished') displayStatus = 'completed';
+                              
+                              if (bidding.status === 'ended' || bidding.status === 'completed' || bidding.status === 'finished') {
+                                // Only show pending if there's actually a winner to process and steps are missing
                                 if (bidding.highest_bidder_id && (!bidding.payment_verified || !bidding.delivery_arranged)) {
                                   displayStatus = 'pending';
                                 } else if (!bidding.highest_bidder_id) {
                                   displayStatus = 'ended';
+                                } else if (bidding.payment_verified && bidding.delivery_arranged) {
+                                  displayStatus = 'completed';
                                 }
                               }
 
@@ -2847,8 +3052,8 @@ function AdminPanel() {
                                       Starting Price: PKR {parseFloat(bidding.starting_price).toLocaleString()}
                                     </p>
                                     <p style={{ color: '#124074', fontWeight: 700, margin: 0, fontSize: '1rem' }}>
-                                      {displayStatus === 'active' ? 'Current Bid:' : 
-                                       (bidding.highest_bidder_id ? 'Winning Bid:' : 'Winning Bid:')} 
+                                      {displayStatus === 'active' ? 'Current Bid:' :
+                                        (bidding.highest_bidder_id ? 'Winning Bid:' : 'Winning Bid:')}
                                       <span style={{ color: '#3b82f6', marginLeft: '0.5rem' }}>
                                         {!bidding.highest_bidder_id ? '-' : `PKR ${parseFloat(bidding.current_highest_bid).toLocaleString()}`}
                                       </span>
@@ -2911,7 +3116,7 @@ function AdminPanel() {
             <div className="bidding-modal-content">
               {!selectedProductForBidding ? (
                 <div>
-                  <p className="bidding-modal-instruction">Select an approved product to add to bidding. Items available for request are listed; requested items are hidden. Products already in bidding show &quot;Already in bidding&quot;.</p>
+                  <p className="bidding-modal-instruction">Select product to add to bidding.</p>
                   <div className="bidding-product-list">
                     {productDonations
                       // Only approved products are candidates
@@ -2977,9 +3182,9 @@ function AdminPanel() {
               ) : (
                 <form onSubmit={handleCreateBiddingProduct} className="bidding-form">
                   {biddingFeedback && biddingFeedback.type === 'error' && (
-                    <div 
+                    <div
                       ref={biddingErrorRef}
-                      className="bidding-error-inline" 
+                      className="bidding-error-inline"
                       style={{ color: '#ef4444', background: '#fef2f2', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.9rem', border: '1px solid #fee2e2' }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -2989,8 +3194,8 @@ function AdminPanel() {
                     </div>
                   )}
                   {biddingFeedback && biddingFeedback.type === 'success' && (
-                    <div 
-                      className="bidding-success-inline" 
+                    <div
+                      className="bidding-success-inline"
                       style={{ color: '#10b981', background: '#ecfdf5', padding: '0.75rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.9rem', border: '1px solid #d1fae5' }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -3124,26 +3329,18 @@ function AdminPanel() {
                       <tr>
                         <th>Bidder</th>
                         <th>Amount</th>
-                        <th>Date</th>
-                        <th>Status</th>
+                        <th style={{ textAlign: 'right' }}>Date</th>
                       </tr>
                     </thead>
                     <tbody>
                       {bidsList.map((bid, index) => (
-                        <tr key={bid.id} className={bid.is_winning_bid ? "winning-bid" : ""}>
+                        <tr key={bid.id}>
                           <td className="bid-bidder">{bid.user_name}</td>
-                          <td className="bid-amount">
+                          <td className="bid-amount" style={{ fontWeight: 700 }}>
                             PKR {parseFloat(bid.bid_amount).toLocaleString()}
                           </td>
-                          <td className="bid-date">
-                            {new Date(bid.created_at).toLocaleString()}
-                          </td>
-                          <td className="bid-status">
-                            {bid.is_winning_bid ? (
-                              <span className="winning-badge">🏆 Winning</span>
-                            ) : (
-                              <span className="bid-status-placeholder">-</span>
-                            )}
+                          <td className="bid-date" style={{ textAlign: 'right', color: '#64748b' }}>
+                            {new Date(bid.created_at).toLocaleString([], { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
                           </td>
                         </tr>
                       ))}
@@ -3180,18 +3377,17 @@ function AdminPanel() {
                     <h2 style={{ fontSize: '1.5rem', margin: 0 }}>{selectedItem.user_name || selectedItem.product_name}</h2>
                     <p style={{ color: '#64748b', margin: '4px 0 0 0' }}>{selectedItem.user_email || selectedItem.product_category}</p>
                   </div>
-                  <span className={`status-badge ${
-                    (selectedType === 'bidding' && selectedItem.status === 'ended' && selectedItem.highest_bidder_id && (!selectedItem.payment_verified || !selectedItem.delivery_arranged)) 
-                    ? 'pending' 
+                  <span className={`status-badge ${(selectedType === 'bidding' && selectedItem.status === 'ended' && selectedItem.highest_bidder_id && (!selectedItem.payment_verified || !selectedItem.delivery_arranged))
+                    ? 'pending'
                     : (selectedType === 'bidding' && selectedItem.status === 'ended' && !selectedItem.highest_bidder_id)
-                    ? 'ended'
-                    : selectedItem.status
-                  }`}>
-                    {(selectedType === 'bidding' && selectedItem.status === 'ended' && selectedItem.highest_bidder_id && (!selectedItem.payment_verified || !selectedItem.delivery_arranged)) 
-                    ? 'pending' 
-                    : (selectedType === 'bidding' && selectedItem.status === 'ended' && !selectedItem.highest_bidder_id)
-                    ? 'ended'
-                    : selectedItem.status}
+                      ? 'ended'
+                      : selectedItem.status
+                    }`}>
+                    {(selectedType === 'bidding' && selectedItem.status === 'ended' && selectedItem.highest_bidder_id && (!selectedItem.payment_verified || !selectedItem.delivery_arranged))
+                      ? 'pending'
+                      : (selectedType === 'bidding' && selectedItem.status === 'ended' && !selectedItem.highest_bidder_id)
+                        ? 'ended'
+                        : selectedItem.status}
                   </span>
                 </div>
 
@@ -3282,12 +3478,12 @@ function AdminPanel() {
                         <p>{new Date(selectedItem.created_at).toLocaleDateString()}</p>
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
-                        {selectedItem.description && selectedItem.description.includes('[PAYMENT DETAILS]') ? (
+                        {selectedItem.description && (selectedItem.description.includes('[PAYMENT DETAILS]') || selectedItem.description.includes('[BANK DETAILS]')) ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                             <div>
                               <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Reason / Description</label>
                               <p style={{ background: '#f8fafc', padding: '1rem', borderRadius: '10px', margin: 0, border: '1px solid #e2e8f0', color: '#1e293b', lineHeight: '1.6' }}>
-                                {selectedItem.description.split('[PAYMENT DETAILS]')[0].trim() || 'No description provided'}
+                                {selectedItem.description.split(/\[PAYMENT DETAILS\]|\[BANK DETAILS\]/)[0].trim() || 'No description provided'}
                               </p>
                             </div>
                             <div style={{ background: '#f0f9ff', padding: '1.25rem', borderRadius: '12px', border: '1px solid #bae6fd' }}>
@@ -3295,7 +3491,7 @@ function AdminPanel() {
                                 <i className="ri-bank-card-line" style={{ fontSize: '1.1rem' }}></i> Payment Details (Receiving)
                               </label>
                               <div style={{ background: 'white', padding: '1rem', borderRadius: '8px', border: '1px solid #e0f2fe', color: '#0c4a6e', fontSize: '0.95rem', whiteSpace: 'pre-line', fontWeight: 500 }}>
-                                {selectedItem.description.split('[PAYMENT DETAILS]')[1].trim()}
+                                {selectedItem.description.split(/\[PAYMENT DETAILS\]|\[BANK DETAILS\]/)[1].trim()}
                               </div>
                             </div>
                           </div>
@@ -3335,6 +3531,20 @@ function AdminPanel() {
                       <div className="detail-item">
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Submitted Date</label>
                         <p>{new Date(selectedItem.created_at).toLocaleDateString()}</p>
+                      </div>
+                      <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                        <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Product Image</label>
+                        {(selectedItem.product_image_url || selectedItem.product_donations?.image_url || (Array.isArray(selectedItem.product_donations) && selectedItem.product_donations[0]?.image_url)) ? (
+                          <div style={{ maxWidth: '300px' }}>
+                            <DocumentViewer
+                              filePath={selectedItem.product_image_url || selectedItem.product_donations?.image_url || selectedItem.product_donations[0]?.image_url}
+                              fileName="product_image"
+                              label="View Product Image"
+                            />
+                          </div>
+                        ) : (
+                          <p style={{ color: '#94a3b8', fontStyle: 'italic' }}>No image available</p>
+                        )}
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         {selectedItem.reason && selectedItem.reason.includes('[DELIVERY ADDRESS]') ? (
@@ -3435,7 +3645,7 @@ function AdminPanel() {
                     <>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Product Image</label>
-                        { (selectedItem.product_image_url || selectedItem.product_donations?.image_url) ? (
+                        {(selectedItem.product_image_url || selectedItem.product_donations?.image_url) ? (
                           <div style={{ maxWidth: '300px' }}>
                             <BiddingProductImage
                               imageUrl={selectedItem.product_image_url || selectedItem.product_donations?.image_url}
@@ -3531,53 +3741,89 @@ function AdminPanel() {
                       </button>
                     </>
                   )}
-                  {selectedType === 'bidding' && (
-                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-                      <button className="bidding-btn-submit" onClick={() => { openBidsModal(selectedItem); closeDetailModal(); }}>View Bids</button>
-                      
-                      {selectedItem.status === 'upcoming' && (
-                        <button
-                          className="bidding-btn-submit"
-                          style={{ background: '#ef4444' }}
-                          onClick={() => { handleEndAuction(selectedItem.id); closeDetailModal(); }}
-                        >
-                          Cancel Auction
-                        </button>
-                      )}
+                   {selectedType === 'bidding' && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', width: '100%', marginTop: '1.5rem', flexWrap: 'nowrap' }}>
+                      <button 
+                        className="bidding-btn-submit" 
+                        onClick={() => { openBidsModal(selectedItem); closeDetailModal(); }}
+                        style={{ padding: '8px 16px', fontSize: '0.8rem', fontWeight: 600, borderRadius: '8px', flex: '0 0 auto' }}
+                      >
+                        View Bids
+                      </button>
 
-
-                      {selectedItem.status === 'ended' && selectedItem.highest_bidder_name && (
+                      {(selectedItem.status === 'completed' || (selectedItem.status === 'ended' && selectedItem.highest_bidder_name)) && (
                         <>
                           <button
                             className="bidding-btn-submit"
-                            onClick={() => { handleVerifyPayment(selectedItem.id); closeDetailModal(); }}
-                            style={{
-                              background: "#10b981",
-                              opacity: selectedItem.payment_verified ? 0.5 : 1,
-                              cursor: selectedItem.payment_verified ? "not-allowed" : "pointer",
+                            onClick={() => handleVerifyPayment(selectedItem.id)}
+                            style={{ 
+                              background: selectedItem.payment_verified ? "#10b98115" : "#10b981", 
+                              color: selectedItem.payment_verified ? "#10b981" : "white",
+                              padding: '8px 16px',
+                              borderRadius: '8px',
+                              fontWeight: 700,
+                              fontSize: '0.8rem',
+                              border: selectedItem.payment_verified ? '1.5px solid #10b981' : 'none',
+                              cursor: selectedItem.payment_verified ? "default" : "pointer",
+                              flex: '1',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '8px'
                             }}
-                            disabled={selectedItem.payment_verified}
+                            disabled={selectedItem.payment_verified || submittingId === `bid-verify-${selectedItem.id}`}
                           >
-                            {selectedItem.payment_verified ? "Payment Verified" : "Verify Payment"}
+                            {submittingId === `bid-verify-${selectedItem.id}` ? (
+                              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                            ) : selectedItem.payment_verified ? "✓ Payment Done" : "Verify Payment"}
                           </button>
                           <button
                             className="bidding-btn-submit"
-                            onClick={() => { handleArrangeDelivery(selectedItem.id); closeDetailModal(); }}
-                            style={{
-                              background: selectedItem.payment_verified ? "#3b82f6" : "#f59e0b",
-                              opacity: (selectedItem.delivery_arranged || !selectedItem.payment_verified) ? 0.5 : 1,
+                            onClick={() => handleArrangeDelivery(selectedItem.id)}
+                            style={{ 
+                              background: selectedItem.delivery_arranged ? "#12407415" : (selectedItem.payment_verified ? "#124074" : "#f1f5f9"), 
+                              color: selectedItem.delivery_arranged ? "#124074" : (selectedItem.payment_verified ? "white" : "#94a3b8"),
+                              padding: '8px 16px',
+                              borderRadius: '8px',
+                              fontWeight: 700,
+                              fontSize: '0.8rem',
+                              border: selectedItem.delivery_arranged ? '1.5px solid #124074' : 'none',
                               cursor: (selectedItem.delivery_arranged || !selectedItem.payment_verified) ? "not-allowed" : "pointer",
+                              flex: '1',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '8px'
                             }}
-                            disabled={selectedItem.delivery_arranged || !selectedItem.payment_verified}
+                            disabled={selectedItem.delivery_arranged || !selectedItem.payment_verified || submittingId === `bid-deliver-${selectedItem.id}`}
                           >
-                            {selectedItem.delivery_arranged ? "Delivery Arranged" : "Arrange Delivery"}
+                            {submittingId === `bid-deliver-${selectedItem.id}` ? (
+                              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                            ) : selectedItem.delivery_arranged ? "✓ Delivery Arranged" : "Arrange Delivery"}
                           </button>
                         </>
                       )}
 
+                      {selectedItem.status === 'upcoming' && (
+                        <button
+                          className="bidding-btn-submit"
+                          style={{ background: '#ef4444', padding: '8px 16px', fontSize: '0.8rem', fontWeight: 600, borderRadius: '8px' }}
+                          onClick={() => { handleEndAuction(selectedItem.id); closeDetailModal(); }}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      
+                      <button 
+                        className="bidding-btn-back" 
+                        onClick={closeDetailModal}
+                        style={{ padding: '8px 16px', fontSize: '0.8rem', fontWeight: 600, borderRadius: '8px', margin: 0, border: '1px solid #e2e8f0', background: 'white', color: '#64748b' }}
+                      >
+                        Close
+                      </button>
                     </div>
                   )}
-                  <button className="bidding-btn-back" onClick={closeDetailModal}>Close</button>
+                  {selectedType !== 'bidding' && <button className="bidding-btn-back" onClick={closeDetailModal}>Close</button>}
                 </div>
               </div>
             </div>

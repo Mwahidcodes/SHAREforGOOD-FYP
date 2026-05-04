@@ -34,15 +34,15 @@ html,
 body {
   scrollbar-width: none !important;
   -ms-overflow-style: none !important;
-  overflow-x: hidden !important;
-  width: 100% !important;
-  position: relative !important;
-  max-width: 100vw !important;
+  overflow-x: hidden;
+  width: 100%;
+  position: relative;
+  max-width: 100vw;
 }
 
 #root {
-  overflow-x: hidden !important;
-  width: 100% !important;
+  overflow-x: hidden;
+  width: 100%;
 }
 
 ::-webkit-scrollbar {
@@ -444,12 +444,35 @@ body {
   /* Firefox */
 }
 
-@keyframes button-loading-spinner {
-  from {
-    transform: rotate(0deg);
-  }
 
-  to {
-    transform: rotate(360deg);
-  }
+
+/* Bidding Unread Notifications */
+@keyframes blink-unread {
+  0% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.05); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.blink-unread {
+  animation: blink-unread 1.5s infinite ease-in-out;
+  background: #ef4444 !important;
+  color: white !important;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
+}
+
+.new-unread-failed {
+  border: 1px solid rgba(239, 68, 68, 0.3) !important;
+  background: linear-gradient(to bottom, #ffffff, #fff5f5) !important;
+}
+
+@keyframes pulse-badge-red {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+  70% { transform: scale(1.1); box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+.pulse-badge-red {
+  animation: pulse-badge-red 2s infinite !important;
+  background: #ef4444 !important;
+  color: white !important;
 }

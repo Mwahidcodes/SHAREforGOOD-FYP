@@ -182,7 +182,7 @@ const HomePage = () => {
                         </div>
 
                         {/* Title */}
-                        <h1 className="text-5xl md:text-6xl lg:text-7xl font-bold text-white mb-6 font-outfit tracking-tight">
+                        <h1 className="text-4xl md:text-6xl lg:text-7xl font-bold text-white mb-6 font-outfit tracking-tight">
                             Share4Good
                         </h1>
 
@@ -302,8 +302,7 @@ const HomePage = () => {
                         </Link>
                     </div>
 
-                    {featuredProducts.length > 0 ? (
-                        <div className="grid md:grid-cols-3 gap-8">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
                             {featuredProducts.map((product) => (
                                 <div key={product.id} className="card-hover overflow-hidden group">
                                     <div className="relative h-48 -mx-6 -mt-6 mb-4 overflow-hidden">

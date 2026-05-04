@@ -163,6 +163,7 @@ export default function VerificationFormModal({ isOpen, onClose, onSuccess }) {
       const { error: dbError } = await supabase
         .from('verification_requests')
         .insert([{
+          id: Math.floor(Date.now() + Math.random() * 1000), // Manually provide ID to avoid null constraint if DB auto-increment is missing
           user_id: userData.id,
           user_name: userData.name,
           user_email: userData.email,
