@@ -288,7 +288,7 @@ function AdminPanel() {
               };
             }
           }
-          setSelectedItem(processed);
+          setSelectedItem({ ...item, ...processed });
         } else {
           setSelectedItem(item);
         }
@@ -3475,7 +3475,7 @@ function AdminPanel() {
                       </div>
                       <div className="detail-item">
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Submitted Date</label>
-                        <p>{selectedItem.created_at ? new Date(selectedItem.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
+                        <p>{(selectedItem.created_at || selectedItem.submitted_at) ? new Date(selectedItem.created_at || selectedItem.submitted_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         {selectedItem.description && (selectedItem.description.includes('[PAYMENT DETAILS]') || selectedItem.description.includes('[BANK DETAILS]')) ? (
@@ -3530,7 +3530,7 @@ function AdminPanel() {
                       </div>
                       <div className="detail-item">
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Submitted Date</label>
-                        <p>{selectedItem.created_at ? new Date(selectedItem.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
+                        <p>{(selectedItem.created_at || selectedItem.submitted_at) ? new Date(selectedItem.created_at || selectedItem.submitted_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Product Image</label>
@@ -3588,7 +3588,7 @@ function AdminPanel() {
                       </div>
                       <div className="detail-item">
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Donated On</label>
-                        <p>{selectedItem.created_at ? new Date(selectedItem.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
+                        <p>{(selectedItem.created_at || selectedItem.submitted_at) ? new Date(selectedItem.created_at || selectedItem.submitted_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>{selectedType === 'cash_donation' ? 'Message' : 'Description'}</label>
