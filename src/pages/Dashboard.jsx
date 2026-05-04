@@ -52,6 +52,8 @@ function Dashboard() {
   const [requestStatusFilter, setRequestStatusFilter] = useState("all"); // all, approved, pending, rejected
   const [showDonationFilters, setShowDonationFilters] = useState(false);
   const [showRequestFilters, setShowRequestFilters] = useState(false);
+  const [visibleDonations, setVisibleDonations] = useState(5);
+  const [visibleRequests, setVisibleRequests] = useState(5);
   const [stats, setStats] = useState({
     totalDonations: 0,
     totalDonationAmount: 0,
@@ -669,20 +671,20 @@ function Dashboard() {
             <h2 className="text-2xl font-bold font-outfit text-gray-900">Your History & Statistics</h2>
           </div>
 
-          <div className="flex gap-4 md:gap-8 border-b border-gray-200 overflow-x-auto no-scrollbar whitespace-nowrap scroll-smooth pb-1 px-1">
+          <div className="flex gap-2 md:gap-8 border-b border-gray-200 overflow-x-auto no-scrollbar whitespace-nowrap scroll-smooth pb-1 px-1">
             <button
               onClick={() => setHistoryTab("stats")}
-              className={`pb-4 px-4 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "stats"
+              className={`pb-4 px-2 md:px-4 flex items-center gap-2 text-sm md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "stats"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
             >
               <TrendingUp className="w-5 h-5" />
-              Statistics
+              Stats
             </button>
             <button
               onClick={() => setHistoryTab("donations")}
-              className={`pb-4 px-4 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "donations"
+              className={`pb-4 px-2 md:px-4 flex items-center gap-2 text-sm md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "donations"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
@@ -692,7 +694,7 @@ function Dashboard() {
             </button>
             <button
               onClick={() => setHistoryTab("requests")}
-              className={`pb-4 px-4 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "requests"
+              className={`pb-4 px-2 md:px-4 flex items-center gap-2 text-sm md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "requests"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
@@ -916,7 +918,7 @@ function Dashboard() {
                       </div>
                       <input
                         type="text"
-                        placeholder="Search donations by name or category..."
+                        placeholder="Search donations..."
                         value={donationSearch}
                         onChange={(e) => setDonationSearch(e.target.value)}
                         className="block w-full pl-11 pr-10 py-3.5 border border-gray-200 rounded-xl leading-5 bg-white placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-primary-500/10 focus:border-primary-500 transition-all font-normal text-gray-700"
@@ -1021,7 +1023,7 @@ function Dashboard() {
                       </p>
                     </div>
                   ) : (
-                    filteredDonations.map((donation) => (
+                    filteredDonations.slice(0, visibleDonations).map((donation) => (
                       <div key={`${donation.type}-${donation.id}`} className="card border-l-4 border-primary-500">
                         <div className="flex gap-4">
                           <div className="flex-shrink-0 w-12 h-12 rounded-lg flex items-center justify-center bg-primary-100">
@@ -1073,6 +1075,18 @@ function Dashboard() {
                     ))
                   )}
                 </div>
+
+                {filteredDonations.length > visibleDonations && (
+                  <div className="flex justify-center mt-8">
+                    <button
+                      onClick={() => setVisibleDonations(prev => prev + 5)}
+                      className="px-8 py-3 bg-white border-2 border-primary-500 text-primary-600 rounded-xl font-bold hover:bg-primary-50 transition-all flex items-center gap-2 shadow-sm"
+                    >
+                      <ArrowRight className="w-4 h-4 rotate-90" />
+                      View More
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1088,7 +1102,7 @@ function Dashboard() {
                       </div>
                       <input
                         type="text"
-                        placeholder="Search requests by name or category..."
+                        placeholder="Search requests..."
                         value={requestSearch}
                         onChange={(e) => setRequestSearch(e.target.value)}
                         className="block w-full pl-11 pr-10 py-3.5 border border-gray-200 rounded-xl leading-5 bg-white placeholder-gray-400 focus:outline-none focus:ring-4 focus:ring-primary-500/10 focus:border-primary-500 transition-all font-normal text-gray-700"
@@ -1193,7 +1207,7 @@ function Dashboard() {
                       </p>
                     </div>
                   ) : (
-                    filteredRequests.map((request) => (
+                    filteredRequests.slice(0, visibleRequests).map((request) => (
                       <div key={`${request.type}-${request.id}`} className="card border-l-4 border-primary-500">
                         <div className="flex gap-4">
                           <div className="flex-shrink-0 w-12 h-12 rounded-lg flex items-center justify-center bg-primary-100">
@@ -1242,6 +1256,18 @@ function Dashboard() {
                     ))
                   )}
                 </div>
+
+                {filteredRequests.length > visibleRequests && (
+                  <div className="flex justify-center mt-8">
+                    <button
+                      onClick={() => setVisibleRequests(prev => prev + 5)}
+                      className="px-8 py-3 bg-white border-2 border-primary-500 text-primary-600 rounded-xl font-bold hover:bg-primary-50 transition-all flex items-center gap-2 shadow-sm"
+                    >
+                      <ArrowRight className="w-4 h-4 rotate-90" />
+                      View More
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
