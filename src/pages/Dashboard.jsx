@@ -669,10 +669,10 @@ function Dashboard() {
             <h2 className="text-2xl font-bold font-outfit text-gray-900">Your History & Statistics</h2>
           </div>
 
-          <div className="flex gap-8 border-b border-gray-200">
+          <div className="flex gap-4 md:gap-8 border-b border-gray-200 overflow-x-auto no-scrollbar whitespace-nowrap scroll-smooth">
             <button
               onClick={() => setHistoryTab("stats")}
-              className={`pb-4 px-2 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px ${historyTab === "stats"
+              className={`pb-4 px-2 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px shrink-0 ${historyTab === "stats"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
@@ -682,7 +682,7 @@ function Dashboard() {
             </button>
             <button
               onClick={() => setHistoryTab("donations")}
-              className={`pb-4 px-2 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px ${historyTab === "donations"
+              className={`pb-4 px-2 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px shrink-0 ${historyTab === "donations"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
@@ -692,7 +692,7 @@ function Dashboard() {
             </button>
             <button
               onClick={() => setHistoryTab("requests")}
-              className={`pb-4 px-2 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px ${historyTab === "requests"
+              className={`pb-4 px-2 flex items-center gap-2 text-base font-medium transition-colors border-b-2 -mb-px shrink-0 ${historyTab === "requests"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
