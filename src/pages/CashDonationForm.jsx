@@ -154,7 +154,8 @@ function CashDonationForm() {
             message: formData.message,
             screenshot_url: null,
             status: "waiting_payment",
-            payment_gateway: "stripe"
+            payment_gateway: "stripe",
+            created_at: new Date().toISOString()
           },
         ])
         .select("id")
@@ -244,6 +245,7 @@ function CashDonationForm() {
           message: formData.message,
           screenshot_url: screenshotUrl,
           status: "pending",
+          created_at: new Date().toISOString()
         },
       ]);
 
@@ -276,12 +278,12 @@ function CashDonationForm() {
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <div className="mb-8">
+          <div className="mb-4">
             <h2 className="text-3xl font-black tracking-tight text-slate-900">Process <span className="text-slate-300">Guide</span></h2>
             <div className="h-1 w-8 bg-[#124074] rounded-full mt-2"></div>
           </div>
 
-          <div className="relative flex-1 flex flex-col justify-center">
+          <div className="relative flex-1 flex flex-col justify-start pt-4">
             {/* Timeline Line */}
             <div className="absolute left-5 top-0 bottom-0 w-px bg-slate-100"></div>
 
@@ -317,6 +319,14 @@ function CashDonationForm() {
         >
           <div className="max-w-3xl w-full mx-auto relative z-10">
             <header className="mb-6 animate-fade-in">
+              <button
+                type="button"
+                onClick={() => (step === 1 ? navigate("/donate") : setStep(1))}
+                className="lg:hidden flex items-center gap-2 text-slate-500 hover:text-[#124074] transition-colors mb-4 group"
+              >
+                <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
+                <span className="text-xs font-bold uppercase tracking-widest">Back</span>
+              </button>
               <h1 className="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-[#124074]">
                 {step === 1 ? (
                   <>Donate <span className="font-black">Cash</span></>

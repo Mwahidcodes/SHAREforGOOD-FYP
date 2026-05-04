@@ -182,9 +182,9 @@ function ProductBrowse() {
     filtered.sort((a, b) => {
       switch (sortBy) {
         case "newest":
-          return new Date(b.created_at) - new Date(a.created_at);
+          return (new Date(b.created_at) - new Date(a.created_at)) || (b.id - a.id);
         case "oldest":
-          return new Date(a.created_at) - new Date(b.created_at);
+          return (new Date(a.created_at) - new Date(b.created_at)) || (a.id - b.id);
         case "name-asc":
           return (a.product_name || "").localeCompare(b.product_name || "");
         case "name-desc":

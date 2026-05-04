@@ -170,7 +170,8 @@ export default function VerificationFormModal({ isOpen, onClose, onSuccess }) {
           affidavit_name: combinedNames,
           affidavit_url: combinedUrls,
           reason: 'N/A', // Deprecated
-          status: 'pending'
+          status: 'pending',
+          created_at: new Date().toISOString()
         }]);
 
       if (dbError) throw dbError;

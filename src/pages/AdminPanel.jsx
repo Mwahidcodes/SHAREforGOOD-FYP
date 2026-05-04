@@ -128,6 +128,8 @@ function AdminPanel() {
   const [isLoading, setIsLoading] = useState(false); // Prevent duplicate loads
   const [submittingId, setSubmittingId] = useState(null); // Track which item is being submitted
   const [showBiddingModal, setShowBiddingModal] = useState(false);
+  const [eligibleBiddingProducts, setEligibleBiddingProducts] = useState([]);
+  const [loadingEligibleProducts, setLoadingEligibleProducts] = useState(false);
   const [biddingFeedback, setBiddingFeedback] = useState(null);
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -580,6 +582,48 @@ function AdminPanel() {
     } finally {
       setCashDonationsLoading(false);
       setLoadingMore(false);
+    }
+  };
+
+  const fetchEligibleBiddingProducts = async () => {
+    try {
+      setLoadingEligibleProducts(true);
+      // Fetch all approved products
+      const { data: approvedProducts } = await supabase
+        .from('product_donations')
+        .select('id, product_name, category')
+        .eq('status', 'approved');
+
+      // Fetch all active requests (not rejected)
+      const { data: activeRequests } = await supabase
+        .from('product_requests')
+        .select('product_donation_id')
+        .neq('status', 'rejected');
+
+      // Fetch all bidding products
+      const { data: biddings } = await supabase
+        .from('bidding_products')
+        .select('product_donation_id, status, winner_id');
+
+      const requestedIds = new Set(activeRequests?.map(r => r.product_donation_id) || []);
+      
+      const eligible = (approvedProducts || []).filter(p => {
+        const isWon = biddings?.some(b => Number(b.product_donation_id) === Number(p.id) && b.winner_id);
+        if (isWon) return false;
+
+        if (requestedIds.has(p.id)) return false;
+
+        const inBiddingActive = biddings?.some(b => Number(b.product_donation_id) === Number(p.id) && ['upcoming', 'active'].includes(b.status));
+        if (inBiddingActive) return false;
+
+        return true;
+      });
+
+      setEligibleBiddingProducts(eligible);
+    } catch (e) {
+      console.error('Error fetching eligible products', e);
+    } finally {
+      setLoadingEligibleProducts(false);
     }
   };
 
@@ -2357,9 +2401,6 @@ function AdminPanel() {
       <main className="admin-main">
         <header className="admin-header">
           <div className="header-title" style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            <button className="mobile-menu-btn" onClick={toggleSidebar}>
-              <Menu size={24} />
-            </button>
             <h2 style={{ textTransform: 'capitalize' }}>{activeTab.replace('-', ' ')}</h2>
           </div>
           <div className="header-actions">
@@ -2924,9 +2965,9 @@ function AdminPanel() {
                       <button
                         className="btn-add-bidding"
                         onClick={async () => {
-                          await reloadProductRequests();
                           setShowBiddingModal(true);
                           setSelectedProductForBidding(null);
+                          await fetchEligibleBiddingProducts();
                         }}
                       >
                         + Add Product to Bidding
@@ -3118,65 +3159,28 @@ function AdminPanel() {
                 <div>
                   <p className="bidding-modal-instruction">Select product to add to bidding.</p>
                   <div className="bidding-product-list">
-                    {productDonations
-                      // Only approved products are candidates
-                      .filter((p) => p.status === "approved")
-                      .map((product) => {
-                        const productId = product.id;
-
-                        // Check if there's any record that resulted in a winner
-                        const inBiddingWon = biddingProducts.some(
-                          (bp) => Number(bp.product_donation_id) === Number(productId) && bp.winner_id
-                        );
-
-                        // Only upcoming/active bids are considered "already in bidding"
-                        const inBiddingActive = biddingProducts.some(
-                          (bp) =>
-                            Number(bp.product_donation_id) === Number(productId) &&
-                            ["upcoming", "active"].includes(bp.status)
-                        );
-
-                        // Requests that are not rejected
-                        const hasActiveRequest = productRequests.some(
-                          (r) =>
-                            Number(r.product_donation_id) === Number(productId) &&
-                            r.status !== "rejected"
-                        );
-
-                        // 1) If product was already won, hide it entirely
-                        if (inBiddingWon) return null;
-
-                        // 2) If product is requested (pending/approved) and not in active bidding, hide it
-                        if (!inBiddingActive && hasActiveRequest) return null;
-
-                        // At this point:
-                        // - Either product is available (no request, not in bidding)
-                        // - Or product is in upcoming/active bidding
-                        return (
-                          <div
-                            key={product.id}
-                            className={`bidding-product-card ${inBiddingActive ? "disabled" : ""
-                              }`}
-                            onClick={() =>
-                              !inBiddingActive && openBiddingModal(product)
-                            }
-                          >
-                            <div className="bidding-product-info">
-                              <strong className="bidding-product-name">
-                                {product.product_name || "Unnamed Product"}
-                              </strong>
-                              <p className="bidding-product-category">
-                                {product.category}
-                              </p>
-                            </div>
-                            {inBiddingActive && (
-                              <span className="bidding-product-badge">
-                                Already in bidding
-                              </span>
-                            )}
+                    {loadingEligibleProducts ? (
+                      <div className="p-4 text-center text-slate-500 font-medium">Loading available products...</div>
+                    ) : eligibleBiddingProducts.length === 0 ? (
+                      <div className="p-4 text-center text-slate-500 font-medium">No eligible products available for bidding.</div>
+                    ) : (
+                      eligibleBiddingProducts.map((product) => (
+                        <div
+                          key={product.id}
+                          className="bidding-product-card"
+                          onClick={() => openBiddingModal(product)}
+                        >
+                          <div className="bidding-product-info">
+                            <strong className="bidding-product-name">
+                              {product.product_name || "Unnamed Product"}
+                            </strong>
+                            <p className="bidding-product-category">
+                              {product.category}
+                            </p>
                           </div>
-                        );
-                      })}
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
               ) : (
@@ -3475,7 +3479,12 @@ function AdminPanel() {
                       </div>
                       <div className="detail-item">
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Submitted Date</label>
-                        <p>{(selectedItem.created_at || selectedItem.submitted_at) ? new Date(selectedItem.created_at || selectedItem.submitted_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
+                        <p>{(() => {
+                          const d = selectedItem.created_at || selectedItem.submitted_at || selectedItem.updated_at;
+                          if (!d) return "Date not available";
+                          const dateObj = new Date(d);
+                          return isNaN(dateObj.getTime()) ? "Date not available" : dateObj.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+                        })()}</p>
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         {selectedItem.description && (selectedItem.description.includes('[PAYMENT DETAILS]') || selectedItem.description.includes('[BANK DETAILS]')) ? (
@@ -3530,7 +3539,12 @@ function AdminPanel() {
                       </div>
                       <div className="detail-item">
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Submitted Date</label>
-                        <p>{(selectedItem.created_at || selectedItem.submitted_at) ? new Date(selectedItem.created_at || selectedItem.submitted_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
+                        <p>{(() => {
+                          const d = selectedItem.created_at || selectedItem.submitted_at || selectedItem.updated_at;
+                          if (!d) return "Date not available";
+                          const dateObj = new Date(d);
+                          return isNaN(dateObj.getTime()) ? "Date not available" : dateObj.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+                        })()}</p>
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Product Image</label>
@@ -3588,7 +3602,12 @@ function AdminPanel() {
                       </div>
                       <div className="detail-item">
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>Donated On</label>
-                        <p>{(selectedItem.created_at || selectedItem.submitted_at) ? new Date(selectedItem.created_at || selectedItem.submitted_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "Date not available"}</p>
+                        <p>{(() => {
+                          const d = selectedItem.created_at || selectedItem.submitted_at || selectedItem.updated_at;
+                          if (!d) return "Date not available";
+                          const dateObj = new Date(d);
+                          return isNaN(dateObj.getTime()) ? "Date not available" : dateObj.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+                        })()}</p>
                       </div>
                       <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
                         <label style={{ fontWeight: 600, color: '#475569', display: 'block', marginBottom: '0.5rem' }}>{selectedType === 'cash_donation' ? 'Message' : 'Description'}</label>

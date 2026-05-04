@@ -497,16 +497,16 @@ const BiddingGallery = () => {
 
         // Sort products
         if (sortBy === 'oldest') {
-            filtered.sort((a, b) => new Date(a.created_at || a.bid_start_date) - new Date(b.created_at || b.bid_start_date));
+            filtered.sort((a, b) => (new Date(a.created_at || a.bid_start_date) - new Date(b.created_at || b.bid_start_date)) || (a.id - b.id));
         } else if (sortBy === 'ending-soon') {
             filtered.sort((a, b) => new Date(a.bid_end_date) - new Date(b.bid_end_date));
         } else if (sortBy === 'price-low') {
             filtered.sort((a, b) => (a.current_highest_bid || a.starting_price) - (b.current_highest_bid || b.starting_price));
         } else if (sortBy === 'price-high') {
-            filtered.sort((a, b) => (b.current_highest_bid || b.starting_price) - (a.current_highest_bid || a.starting_price));
+            filtered.sort((a, b) => (b.current_highest_bid || a.starting_price) - (a.current_highest_bid || a.starting_price));
         } else {
             // Default: newest first
-            filtered.sort((a, b) => new Date(b.created_at || b.bid_start_date) - new Date(a.created_at || a.bid_start_date));
+            filtered.sort((a, b) => (new Date(b.created_at || b.bid_start_date) - new Date(a.created_at || a.bid_start_date)) || (b.id - a.id));
         }
 
         setFilteredAuctions(filtered);

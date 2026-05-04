@@ -666,15 +666,15 @@ function Dashboard() {
         </div>
 
         {/* History & Statistics Section */}
-        <div id="history-section" className="card bg-white">
+        <div id="history-section" className="card bg-white !p-2 sm:!p-6">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
             <h2 className="text-2xl font-bold font-outfit text-gray-900">Your History & Statistics</h2>
           </div>
 
-          <div className="flex gap-2 md:gap-8 border-b border-gray-200 overflow-x-auto no-scrollbar whitespace-nowrap scroll-smooth pb-1 px-1">
+          <div className="flex gap-0.5 md:gap-8 border-b border-gray-200 overflow-x-auto no-scrollbar whitespace-nowrap scroll-smooth pb-1 px-0.5">
             <button
               onClick={() => setHistoryTab("stats")}
-              className={`pb-4 px-2 md:px-4 flex items-center gap-2 text-sm md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "stats"
+              className={`pb-4 px-1 md:px-4 flex items-center gap-1 md:gap-2 text-[13px] md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "stats"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
@@ -684,7 +684,7 @@ function Dashboard() {
             </button>
             <button
               onClick={() => setHistoryTab("donations")}
-              className={`pb-4 px-2 md:px-4 flex items-center gap-2 text-sm md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "donations"
+              className={`pb-4 px-1 md:px-4 flex items-center gap-1 md:gap-2 text-[13px] md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "donations"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
@@ -694,7 +694,7 @@ function Dashboard() {
             </button>
             <button
               onClick={() => setHistoryTab("requests")}
-              className={`pb-4 px-2 md:px-4 flex items-center gap-2 text-sm md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "requests"
+              className={`pb-4 px-1 md:px-4 flex items-center gap-1 md:gap-2 text-[13px] md:text-base font-medium transition-colors border-b-2 -mb-px shrink-0 min-w-fit ${historyTab === "requests"
                 ? "text-[#1db5f4] border-[#1db5f4]"
                 : "text-slate-600 border-transparent hover:text-slate-900 hover:border-gray-300"
                 }`}
