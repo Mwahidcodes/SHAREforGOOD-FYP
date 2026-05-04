@@ -263,12 +263,12 @@ function CashDonationForm() {
   };
 
   return (
-    <div className="h-screen bg-white text-slate-900 flex flex-col font-poppins overflow-hidden">
+    <div className="min-h-screen bg-white text-slate-900 flex flex-col font-poppins">
       <AuthenticatedNavbar />
 
-      <div className="flex flex-1 relative overflow-hidden bg-slate-50/50 pt-20">
+      <div className="flex flex-col lg:flex-row flex-1 relative bg-slate-50/50 pt-20">
         {/* Left Panel: Process Sidebar */}
-        <aside className="hidden md:flex w-72 bg-white/40 backdrop-blur-2xl border-r border-slate-100/50 pt-6 px-6 pb-8 flex flex-col shrink-0 relative z-20 shadow-[20px_0_40px_rgba(0,0,0,0.01)]">
+        <aside className="hidden lg:flex w-72 bg-white/40 backdrop-blur-2xl border-r border-slate-100/50 pt-6 px-6 pb-8 flex flex-col shrink-0 relative z-20 shadow-[20px_0_40px_rgba(0,0,0,0.01)]">
           <button
             onClick={() => (step === 1 ? navigate("/donate") : setStep(1))}
             className="w-9 h-9 rounded-full border border-slate-100 flex items-center justify-center text-slate-400 mb-6 transition-colors"

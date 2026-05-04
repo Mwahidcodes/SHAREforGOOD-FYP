@@ -151,16 +151,16 @@ function ProductRequestForm() {
   }
 
   return (
-    <div className="h-screen bg-white text-slate-900 flex flex-col font-outfit">
+    <div className="min-h-screen bg-white text-slate-900 flex flex-col font-outfit">
       <AuthenticatedNavbar />
 
-      <div className="flex flex-1 relative overflow-hidden bg-slate-50/50 pt-20">
+      <div className="flex flex-col lg:flex-row flex-1 relative bg-slate-50/50 pt-20">
         {/* Global Background Blobs */}
         <div className="absolute top-[-10%] right-[-10%] w-[50%] h-[50%] bg-[#124074]/8 rounded-full blur-[120px] pointer-events-none"></div>
         <div className="absolute bottom-[-10%] left-[-10%] w-[40%] h-[40%] bg-emerald-500/8 rounded-full blur-[100px] pointer-events-none"></div>
 
         {/* Left Panel: Process Sidebar */}
-        <aside className="hidden md:flex w-72 bg-white/40 backdrop-blur-2xl border-r border-slate-100/50 pt-6 px-6 pb-8 flex flex-col shrink-0 relative z-20 shadow-[20px_0_40px_rgba(0,0,0,0.01)]">
+        <aside className="hidden lg:flex w-72 bg-white/40 backdrop-blur-2xl border-r border-slate-100/50 pt-6 px-6 pb-8 flex flex-col shrink-0 relative z-20 shadow-[20px_0_40px_rgba(0,0,0,0.01)]">
           <button
             onClick={() => navigate("/request-donation")}
             className="w-9 h-9 rounded-full border border-slate-100 flex items-center justify-center text-slate-400 mb-6 transition-colors"
