@@ -302,7 +302,8 @@ const HomePage = () => {
                         </Link>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+                    {featuredProducts.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
                             {featuredProducts.map((product) => (
                                 <div key={product.id} className="card-hover overflow-hidden group">
                                     <div className="relative h-48 -mx-6 -mt-6 mb-4 overflow-hidden">
@@ -327,11 +328,6 @@ const HomePage = () => {
                                     </button>
                                 </div>
                             ))}
-                        </div>
-                    ) : (
-                        <div className="text-center py-12 text-gray-500">
-                            <Package className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                            <p>No featured products available at the moment.</p>
                         </div>
                     )}
                 </div>
